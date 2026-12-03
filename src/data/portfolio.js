@@ -6,6 +6,7 @@ export const portfolio = {
     tagline: 'Building intelligent applications from backend architectures to deep learning models.',
     signature: 'Mohamed Arif J',
     profileImage: '/assets/profile.jpg',
+    profileImageLight: '/assets/profile-light.jpg',
     resume: '/assets/Mohamed-Arif-J-Resume-2026.pdf',
     googleSiteVerification: 'EyKPlNe2-nnHstPN-sEyNCqD1A6zfUXYqbH65QqFRnw',
   },

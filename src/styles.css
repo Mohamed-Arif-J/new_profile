@@ -862,6 +862,11 @@ main {
   will-change: transform;
 }
 
+[data-theme="light"] .siena-hero-img {
+  object-position: 54% 18%;
+  filter: contrast(1.03) saturate(1.08) brightness(1.02);
+}
+
 .siena-hero-overlay {
   position: absolute;
   inset: 0;
@@ -871,6 +876,13 @@ main {
     linear-gradient(180deg, rgba(5, 7, 10, 0.5) 0%, transparent 25%, rgba(5, 7, 10, 0.85) 100%),
     linear-gradient(90deg, rgba(5, 7, 10, 0.85) 0%, rgba(5, 7, 10, 0.4) 48%, transparent 78%);
   transition: opacity 0.3s ease;
+}
+
+[data-theme="light"] .siena-hero-overlay {
+  background:
+    radial-gradient(circle at 60% 34%, transparent 32%, rgba(5, 10, 8, 0.32) 85%),
+    linear-gradient(180deg, rgba(5, 10, 8, 0.35) 0%, transparent 26%, rgba(5, 10, 8, 0.72) 100%),
+    linear-gradient(90deg, rgba(5, 10, 8, 0.78) 0%, rgba(5, 10, 8, 0.34) 44%, transparent 72%);
 }
 
 .siena-hero-ui {
@@ -995,50 +1007,13 @@ main {
   color: #ffffff !important;
 }
 
-/* Right Bottom Corner: Role Tag */
-.siena-hero-bottom-right {
-  position: absolute;
-  right: clamp(24px, 3.5vw, 48px);
-  bottom: clamp(24px, 3.5vh, 40px);
-  pointer-events: auto;
-  will-change: transform, opacity;
-}
-
-.siena-role-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 22px;
-  border-radius: 999px;
-  background: rgba(15, 20, 26, 0.7);
-  backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-}
-
-.siena-role-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #c4f042;
-  box-shadow: 0 0 10px #c4f042;
-}
-
-.siena-role-text {
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: #ffffff;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 @media (max-width: 860px) {
   .siena-hero-section {
     height: 100svh;
     min-height: 100svh;
   }
-  .siena-hero-img {
+  .siena-hero-img,
+  [data-theme="light"] .siena-hero-img {
     object-position: 50% 14%;
   }
   .siena-hero-overlay {
@@ -1046,36 +1021,10 @@ main {
       linear-gradient(180deg, rgba(6, 8, 12, 0.72) 0%, transparent 18%),
       linear-gradient(0deg, rgba(6, 8, 12, 0.98) 0%, rgba(6, 8, 12, 0.88) 32%, rgba(6, 8, 12, 0.35) 54%, transparent 74%);
   }
-  .siena-hero-bottom-right {
-    top: clamp(66px, 9.5vh, 84px);
-    left: 16px;
-    right: 16px;
-    bottom: auto;
-    max-width: calc(100% - 32px);
-  }
-  .siena-role-badge {
-    padding: 6px 12px;
-    font-size: 0.68rem;
-    background: rgba(15, 20, 26, 0.85);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
-    max-width: 100%;
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-  }
-  .siena-role-dot {
-    width: 6px;
-    height: 6px;
-    flex-shrink: 0;
-  }
-  .siena-role-text {
-    font-size: clamp(0.62rem, 2.5vw, 0.7rem);
-    white-space: normal;
-    line-height: 1.35;
-    letter-spacing: 0.04em;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  [data-theme="light"] .siena-hero-overlay {
+    background:
+      linear-gradient(180deg, rgba(6, 10, 8, 0.45) 0%, transparent 20%),
+      linear-gradient(0deg, rgba(6, 10, 8, 0.9) 0%, rgba(6, 10, 8, 0.72) 30%, rgba(6, 10, 8, 0.25) 52%, transparent 72%);
   }
   .siena-hero-name-block {
     top: auto;

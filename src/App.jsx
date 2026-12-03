@@ -204,7 +204,7 @@ export default function App() {
         <ScrollStroke lenis={lenisInstance} />
 
         <main>
-          <Hero lenis={lenisInstance} />
+          <Hero lenis={lenisInstance} theme={theme} />
           <About />
           <Projects lenis={lenisInstance} theme={theme} />
           <Skills />

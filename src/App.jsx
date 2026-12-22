@@ -9,8 +9,10 @@ import ScrollControls from './components/ScrollControls.jsx';
 import Navbar from './components/Navbar.jsx';
 import HeroSection from './components/HeroSection.jsx';
 import About from './components/About.jsx';
+import Experience from './components/Experience.jsx';
 import Projects from './components/Projects.jsx';
 import Skills from './components/Skills.jsx';
+import Certifications from './components/Certifications.jsx';
 import Education from './components/Education.jsx';
 import Contact from './components/Contact.jsx';
 import Footer from './components/Footer.jsx';
@@ -151,18 +153,24 @@ export default function App() {
           );
         });
 
-        // Timeline
-        const timelineLine = document.querySelector('.timeline-line');
-        if (timelineLine) {
+        // Timeline lines (supports multiple independent timelines across sections)
+        gsap.utils.toArray('.timeline-line').forEach((timelineLine) => {
+          const container = timelineLine.closest('.timeline-container') || timelineLine;
           gsap.fromTo(
             timelineLine,
             { scaleY: 0, transformOrigin: 'top center' },
             {
-              scaleY: 1, ease: 'none',
-              scrollTrigger: { trigger: '.timeline-container', start: 'top 80%', end: 'bottom 80%', scrub: true },
+              scaleY: 1,
+              ease: 'none',
+              scrollTrigger: {
+                trigger: container,
+                start: 'top 80%',
+                end: 'bottom 80%',
+                scrub: true,
+              },
             }
           );
-        }
+        });
 
         gsap.utils.toArray('.timeline-node').forEach((node) => {
           gsap.fromTo(
@@ -237,8 +245,10 @@ export default function App() {
             onEnter={handleHeroEnter}
           />
           <About />
+          <Experience />
           <Projects lenis={lenisInstance} theme={theme} />
           <Skills />
+          <Certifications />
           <Education />
           <Contact />
         </main>

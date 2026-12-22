@@ -6,9 +6,8 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import GradientMeshBg from './components/GradientMeshBg.jsx';
 import ScrollStroke from './components/ScrollStroke.jsx';
 import ScrollControls from './components/ScrollControls.jsx';
-import SplashScreen from './components/SplashScreen.jsx';
 import Navbar from './components/Navbar.jsx';
-import Hero from './components/Hero.jsx';
+import HeroSection from './components/HeroSection.jsx';
 import About from './components/About.jsx';
 import Projects from './components/Projects.jsx';
 import Skills from './components/Skills.jsx';
@@ -21,9 +20,40 @@ gsap.registerPlugin(ScrollTrigger);
 
 export default function App() {
   const [lenisInstance, setLenisInstance] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [heroPhase, setHeroPhase] = useState(() => {
+    if (typeof window === 'undefined') return 'settled';
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    let entered = false;
+    try {
+      entered = window.sessionStorage.getItem('hero_entered') === 'true';
+    } catch {
+      entered = false;
+    }
+    return reduced || entered ? 'settled' : 'gate';
+  });
   const [theme, setTheme] = useState('light');
   const transitionRef = useRef(null);
+  const enterDoneTimerRef = useRef(null);
+
+  const handleHeroEnter = () => {
+    try {
+      window.sessionStorage.setItem('hero_entered', 'true');
+    } catch {
+      // Ignore storage access errors in restricted modes
+    }
+    setHeroPhase('entering');
+    if (enterDoneTimerRef.current) clearTimeout(enterDoneTimerRef.current);
+    enterDoneTimerRef.current = setTimeout(() => {
+      setHeroPhase('settled');
+      ScrollTrigger.refresh();
+    }, 1950);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (enterDoneTimerRef.current) clearTimeout(enterDoneTimerRef.current);
+    };
+  }, []);
 
   const handleThemeSwitch = (nextTheme) => {
     setTheme(nextTheme);
@@ -186,25 +216,26 @@ export default function App() {
 
   return (
     <>
-      {isLoading && (
-        <SplashScreen
-          done={() => {
-            setIsLoading(false);
-            setTimeout(() => ScrollTrigger.refresh(), 200);
-          }}
-        />
-      )}
       <GradientMeshBg />
       <StaircaseThemeTransition ref={transitionRef} onThemeSwitch={handleThemeSwitch} />
       <ScrollControls lenis={lenisInstance} />
 
       <div className="app" style={{ opacity: 1 }}>
-        <Navbar lenis={lenisInstance} theme={theme} toggleTheme={toggleTheme} />
+        <Navbar
+          lenis={lenisInstance}
+          theme={theme}
+          toggleTheme={toggleTheme}
+          heroPhase={heroPhase}
+        />
 
         <ScrollStroke lenis={lenisInstance} />
 
         <main>
-          <Hero lenis={lenisInstance} theme={theme} />
+          <HeroSection
+            lenis={lenisInstance}
+            phase={heroPhase}
+            onEnter={handleHeroEnter}
+          />
           <About />
           <Projects lenis={lenisInstance} theme={theme} />
           <Skills />

@@ -22,6 +22,16 @@
     <meta name="geo.placename" content="Chennai" />
     <meta name="rating" content="general" />
 
+    <!-- Apply system theme before first paint to prevent flash of wrong theme -->
+    <script>
+      (function () {
+        try {
+          var isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+        } catch (e) {}
+      })();
+    </script>
+
     <!-- Browser Theme Colors -->
     <meta name="theme-color" content="#06080c" media="(prefers-color-scheme: dark)" />
     <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />

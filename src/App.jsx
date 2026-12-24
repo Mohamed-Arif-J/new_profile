@@ -20,9 +20,15 @@ import StaircaseThemeTransition from './components/StaircaseThemeTransition.jsx'
 
 gsap.registerPlugin(ScrollTrigger);
 
+function getSystemTheme() {
+  if (typeof window === 'undefined' || !window.matchMedia) return 'light';
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
 export default function App() {
   const [lenisInstance, setLenisInstance] = useState(null);
-  const [theme, setTheme] = useState('light');
+  const [theme, setTheme] = useState(getSystemTheme);
+  const userOverrodeThemeRef = useRef(false);
   const transitionRef = useRef(null);
 
   const handleThemeSwitch = (nextTheme) => {
@@ -31,6 +37,7 @@ export default function App() {
   };
 
   const toggleTheme = () => {
+    userOverrodeThemeRef.current = true;
     const nextTheme = theme === 'light' ? 'dark' : 'light';
     if (transitionRef.current) {
       transitionRef.current.startTransition(theme, nextTheme);
@@ -42,6 +49,73 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  // Follow live OS/system theme changes unless the user manually toggled during this visit
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e) => {
+      if (!userOverrodeThemeRef.current) {
+        handleThemeSwitch(e.matches ? 'dark' : 'light');
+      }
+    };
+    if (media.addEventListener) {
+      media.addEventListener('change', onChange);
+      return () => media.removeEventListener('change', onChange);
+    }
+    media.addListener(onChange);
+    return () => media.removeListener(onChange);
+  }, []);
+
+  // Client-side UI protection: disable context menu, common DevTools shortcuts, selection & dragging
+  useEffect(() => {
+    const isEditable = (target) => {
+      if (!target || typeof target.closest !== 'function') return false;
+      return Boolean(target.closest('input, textarea, [contenteditable="true"]'));
+    };
+
+    const onContextMenu = (e) => {
+      e.preventDefault();
+    };
+
+    const onSelectStart = (e) => {
+      if (!isEditable(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    const onDragStart = (e) => {
+      if (!isEditable(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    const onKeyDown = (e) => {
+      const key = (e.key || '').toLowerCase();
+      const ctrlOrMeta = e.ctrlKey || e.metaKey;
+      const isF12 = e.key === 'F12' || e.keyCode === 123;
+      const isWinDevTools = e.ctrlKey && e.shiftKey && (key === 'i' || key === 'j' || key === 'c' || key === 'k');
+      const isMacDevTools = e.metaKey && e.altKey && (key === 'i' || key === 'j' || key === 'c' || key === 'u');
+      const isViewSource = ctrlOrMeta && key === 'u';
+
+      if (isF12 || isWinDevTools || isMacDevTools || isViewSource) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    document.addEventListener('contextmenu', onContextMenu);
+    document.addEventListener('selectstart', onSelectStart);
+    document.addEventListener('dragstart', onDragStart);
+    window.addEventListener('keydown', onKeyDown, true);
+
+    return () => {
+      document.removeEventListener('contextmenu', onContextMenu);
+      document.removeEventListener('selectstart', onSelectStart);
+      document.removeEventListener('dragstart', onDragStart);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, []);
 
   // Lenis Smooth Scroll
   useEffect(() => {

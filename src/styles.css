@@ -107,6 +107,16 @@ body {
   transition: background-color 0.35s ease, color 0.35s ease;
   scrollbar-width: none !important;
   -ms-overflow-style: none !important;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 #root,
@@ -955,6 +965,8 @@ main {
 }
 
 .photogrammetry-hero-canvas canvas {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 100% !important;
   height: 100% !important;
@@ -998,19 +1010,23 @@ main {
 .siena-name-mask {
   display: block;
   overflow: hidden;
-  padding-bottom: 0.06em;
+  padding-bottom: 0.08em;
+  padding-right: 0.06em;
 }
 
 .siena-name-line {
   display: block;
-  will-change: transform, opacity, filter;
+  will-change: transform, opacity;
 }
 
 .siena-name-accent {
   background: var(--hero-accent-gradient);
+  background-clip: text;
   -webkit-background-clip: text;
+  color: transparent;
   -webkit-text-fill-color: transparent;
-  filter: var(--hero-accent-glow);
+  text-shadow: none;
+  filter: none;
 }
 
 /* Left Bottom Corner: Tagline + Buttons */

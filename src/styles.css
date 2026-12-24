@@ -884,177 +884,7 @@ main {
 }
 
 /* ==========================================================================
-   ENTER GATE SPLASH SCREEN (#050507 Obsidian Gate)
-   ========================================================================== */
-.hero-enter-gate {
-  position: fixed;
-  inset: 0;
-  z-index: 10000;
-  width: 100vw;
-  height: 100dvh;
-  background: #050507;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  user-select: none;
-}
-
-.hero-gate-grid {
-  position: absolute;
-  inset: -64px;
-  background-image:
-    radial-gradient(rgba(226, 241, 99, 0.16) 1px, transparent 1px),
-    radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
-  background-size: 36px 36px, 72px 72px;
-  background-position: 0 0, 18px 18px;
-  opacity: 0.55;
-  will-change: transform;
-  animation: gateGridDrift 22s linear infinite;
-  pointer-events: none;
-}
-
-@keyframes gateGridDrift {
-  0% {
-    transform: translate3d(0, 0, 0);
-  }
-  100% {
-    transform: translate3d(36px, 36px, 0);
-  }
-}
-
-.hero-gate-radial {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(circle at 50% 50%, rgba(226, 241, 99, 0.06) 0%, rgba(5, 5, 7, 0.85) 55%, #050507 100%);
-  pointer-events: none;
-}
-
-.hero-gate-center {
-  position: relative;
-  z-index: 4;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 18px;
-}
-
-/* ENTER Pill Button matching Explore Works pill style */
-.hero-enter-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2px;
-  border-radius: 999px;
-  border: none;
-  background: rgba(255, 255, 255, 0.14);
-  cursor: pointer;
-  outline: none;
-  overflow: hidden;
-  box-shadow: 0 12px 38px rgba(0, 0, 0, 0.65);
-  will-change: transform;
-}
-
-.hero-enter-pill:focus-visible {
-  box-shadow: 0 0 0 3px rgba(226, 241, 99, 0.45), 0 12px 38px rgba(0, 0, 0, 0.65);
-}
-
-.hero-enter-orbit {
-  position: absolute;
-  inset: -120%;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg,
-    transparent 230deg,
-    rgba(226, 241, 99, 0.92) 300deg,
-    #ffffff 335deg,
-    transparent 360deg
-  );
-  opacity: 0.35;
-  transition: opacity 0.3s ease;
-  animation: enterOrbitSpin 3.6s linear infinite;
-  pointer-events: none;
-}
-
-.hero-enter-pill.is-hovered .hero-enter-orbit,
-.hero-enter-pill:hover .hero-enter-orbit {
-  opacity: 1;
-}
-
-@keyframes enterOrbitSpin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.hero-enter-inner {
-  position: relative;
-  z-index: 2;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 11px;
-  min-height: 52px;
-  padding: 0 34px;
-  border-radius: 999px;
-  background: #E2F163;
-  color: #050507;
-  font-family: var(--font-heading);
-  font-size: 0.94rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  transition: background-color 0.25s ease, box-shadow 0.25s ease;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-
-.hero-enter-pill.is-hovered .hero-enter-inner,
-.hero-enter-pill:hover .hero-enter-inner {
-  background: #ecf97a;
-  box-shadow: 0 0 28px rgba(226, 241, 99, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.55);
-}
-
-.hero-enter-wave-icon {
-  animation: enterWavePulse 1.6s ease-in-out infinite;
-  will-change: transform, opacity;
-}
-
-@keyframes enterWavePulse {
-  0%, 100% {
-    transform: scale(0.92);
-    opacity: 0.72;
-  }
-  50% {
-    transform: scale(1.12);
-    opacity: 1;
-  }
-}
-
-.hero-enter-silent {
-  border: none;
-  background: transparent;
-  padding: 6px 12px;
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  letter-spacing: 0.12em;
-  text-transform: lowercase;
-  color: rgba(255, 255, 255, 0.42);
-  cursor: pointer;
-  transition: color 0.22s ease, opacity 0.22s ease;
-}
-
-.hero-enter-silent:hover,
-.hero-enter-silent:focus-visible {
-  color: rgba(255, 255, 255, 0.82);
-  outline: none;
-}
-
-/* ==========================================================================
-   UNIFIED HERO SECTION (Shared DOM for Light & Dark Themes)
+   UNIFIED HERO SECTION + PHOTOGRAMMETRY POINT CLOUD
    ========================================================================== */
 .siena-hero-section {
   position: relative;
@@ -1081,7 +911,7 @@ main {
   inset: 0;
   width: 100%;
   height: 100%;
-  will-change: transform;
+  will-change: transform, opacity;
 }
 
 .siena-hero-media {
@@ -1106,30 +936,28 @@ main {
   transition: opacity 0.3s ease;
 }
 
-/* 0.4s - 0.9s: Glowing horizontal lime-white light-sweep beam */
-.hero-light-sweep {
+.photogrammetry-parallax-wrap {
   position: absolute;
-  top: 50%;
-  left: -8%;
-  right: -8%;
-  height: 3px;
-  transform: translateY(-50%);
-  z-index: 6;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
   pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(226, 241, 99, 0.35) 18%,
-    #E2F163 38%,
-    #ffffff 50%,
-    #E2F163 62%,
-    rgba(226, 241, 99, 0.35) 82%,
-    transparent 100%
-  );
-  box-shadow:
-    0 0 26px 4px rgba(226, 241, 99, 0.65),
-    0 0 64px 10px rgba(255, 255, 255, 0.32);
   will-change: transform, opacity;
+}
+
+.photogrammetry-hero-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.photogrammetry-hero-canvas canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
 }
 
 .siena-hero-ui {
@@ -1139,6 +967,12 @@ main {
   height: 100%;
   z-index: 5;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.1s;
+}
+
+.siena-hero-ui.is-revealed {
+  opacity: 1;
 }
 
 /* Left Center: Name */
@@ -1177,22 +1011,6 @@ main {
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   filter: var(--hero-accent-glow);
-}
-
-.siena-name-accent.is-glow-pulsing {
-  animation: arifGlowPulse 0.7s ease-out 0.92s both;
-}
-
-@keyframes arifGlowPulse {
-  0% {
-    filter: drop-shadow(0 0 0 rgba(226, 241, 99, 0));
-  }
-  50% {
-    filter: drop-shadow(0 0 32px rgba(226, 241, 99, 0.85));
-  }
-  100% {
-    filter: var(--hero-accent-glow);
-  }
 }
 
 /* Left Bottom Corner: Tagline + Buttons */
@@ -1378,15 +1196,6 @@ main {
   .siena-btn-secondary svg {
     width: 13px;
     height: 13px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .hero-gate-grid,
-  .hero-enter-orbit,
-  .hero-enter-wave-icon,
-  .siena-name-accent.is-glow-pulsing {
-    animation: none !important;
   }
 }
 

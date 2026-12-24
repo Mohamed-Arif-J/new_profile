@@ -1,10 +1,9 @@
 import { useEffect, useState, useRef } from 'react';
-import { motion } from 'framer-motion';
 import { ArrowUpRight, Menu, Moon, Sun, X } from 'lucide-react';
 import gsap from 'gsap';
 import { portfolio } from '../data/portfolio.js';
 
-export default function Navbar({ lenis, theme, toggleTheme, heroPhase = 'settled' }) {
+export default function Navbar({ lenis, theme, toggleTheme }) {
   const [open, setOpen] = useState(false);
   const [activeSection, setActiveSection] = useState('home');
   const overlayRef = useRef(null);
@@ -98,22 +97,8 @@ export default function Navbar({ lenis, theme, toggleTheme, heroPhase = 'settled
           Mohamed Arif J
         </a>
 
-        {/* Right: Theme Toggle + Menu Button (fades in at 1.4s - 1.8s on Enter reveal) */}
-        <motion.div
-          className="lando-nav-right"
-          style={{ pointerEvents: heroPhase === 'gate' ? 'none' : 'auto' }}
-          initial={heroPhase === 'settled' ? { opacity: 1, y: 0 } : { opacity: 0, y: -8 }}
-          animate={
-            heroPhase === 'gate'
-              ? { opacity: 0, y: -8 }
-              : { opacity: 1, y: 0 }
-          }
-          transition={{
-            duration: 0.4,
-            delay: heroPhase === 'entering' ? 1.4 : 0,
-            ease: [0.16, 1, 0.3, 1],
-          }}
-        >
+        {/* Right: Theme Toggle + Menu Button */}
+        <div className="lando-nav-right">
           <button
             type="button"
             className={`lando-theme-btn ${theme === 'dark' ? 'is-dark' : 'is-light'}`}
@@ -134,7 +119,7 @@ export default function Navbar({ lenis, theme, toggleTheme, heroPhase = 'settled
           >
             {open ? <X size={22} /> : <Menu size={22} />}
           </button>
-        </motion.div>
+        </div>
       </header>
 
       {/* Full-Screen Overlay Menu (Lando Norris Inspired) */}

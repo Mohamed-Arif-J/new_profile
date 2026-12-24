@@ -22,40 +22,8 @@ gsap.registerPlugin(ScrollTrigger);
 
 export default function App() {
   const [lenisInstance, setLenisInstance] = useState(null);
-  const [heroPhase, setHeroPhase] = useState(() => {
-    if (typeof window === 'undefined') return 'settled';
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    let entered = false;
-    try {
-      entered = window.sessionStorage.getItem('hero_entered') === 'true';
-    } catch {
-      entered = false;
-    }
-    return reduced || entered ? 'settled' : 'gate';
-  });
   const [theme, setTheme] = useState('light');
   const transitionRef = useRef(null);
-  const enterDoneTimerRef = useRef(null);
-
-  const handleHeroEnter = () => {
-    try {
-      window.sessionStorage.setItem('hero_entered', 'true');
-    } catch {
-      // Ignore storage access errors in restricted modes
-    }
-    setHeroPhase('entering');
-    if (enterDoneTimerRef.current) clearTimeout(enterDoneTimerRef.current);
-    enterDoneTimerRef.current = setTimeout(() => {
-      setHeroPhase('settled');
-      ScrollTrigger.refresh();
-    }, 1950);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (enterDoneTimerRef.current) clearTimeout(enterDoneTimerRef.current);
-    };
-  }, []);
 
   const handleThemeSwitch = (nextTheme) => {
     setTheme(nextTheme);
@@ -233,7 +201,6 @@ export default function App() {
           lenis={lenisInstance}
           theme={theme}
           toggleTheme={toggleTheme}
-          heroPhase={heroPhase}
         />
 
         <ScrollStroke lenis={lenisInstance} />
@@ -241,8 +208,7 @@ export default function App() {
         <main>
           <HeroSection
             lenis={lenisInstance}
-            phase={heroPhase}
-            onEnter={handleHeroEnter}
+            theme={theme}
           />
           <About />
           <Experience />

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { GitCommit, Flame, Calendar, Sparkles, CheckCircle2 } from 'lucide-react';
 import bundledContributions from '../data/github-contributions.json';
 
@@ -13,16 +13,10 @@ const DAY_LABELS = [
   { label: '', row: 6 },
 ];
 
-function formatDisplayDate(dateStr) {
-  if (!dateStr) return '';
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return dt.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
+/** Deterministic pseudo-random helper so particles scatter consistently from both sides */
+function seededRand(seed) {
+  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
 }
 
 function computeYearData(year, rawData) {
@@ -41,7 +35,6 @@ function computeYearData(year, rawData) {
     };
   }
 
-  // Calculate stats
   let totalCount = 0;
   let activeDays = 0;
   let maxStreak = 0;
@@ -61,12 +54,11 @@ function computeYearData(year, rawData) {
   // Standard 7-row Sunday-Saturday calendar alignment
   const [firstY, firstM, firstD] = allDays[0].date.split('-').map(Number);
   const firstDate = new Date(Date.UTC(firstY, firstM - 1, firstD));
-  const startDay = firstDate.getUTCDay(); // 0 is Sunday, 6 is Saturday
+  const startDay = firstDate.getUTCDay();
 
   const weeks = [];
   let currentWeek = [];
 
-  // Pad days before start of year
   for (let i = 0; i < startDay; i++) {
     currentWeek.push(null);
   }
@@ -84,7 +76,6 @@ function computeYearData(year, rawData) {
     }
   }
 
-  // Pad end of last week
   if (currentWeek.length > 0) {
     while (currentWeek.length < 7) {
       currentWeek.push(null);
@@ -92,7 +83,6 @@ function computeYearData(year, rawData) {
     weeks.push(currentWeek);
   }
 
-  // Determine month label positions by finding where each new month begins
   const months = [];
   let lastMonth = -1;
 
@@ -124,9 +114,11 @@ function computeYearData(year, rawData) {
 export default function GitHubContributionChart() {
   const [contributionData, setContributionData] = useState(bundledContributions);
   const [selectedYear, setSelectedYear] = useState(2026);
-  const [hoveredCell, setHoveredCell] = useState(null);
+  const [isAssembled, setIsAssembled] = useState(false);
+  const [animCycle, setAnimCycle] = useState(0);
+  const containerRef = useRef(null);
 
-  // Background fetch live data from public GitHub contributions API with cache-busting
+  // Background fetch live data from public GitHub contributions API
   useEffect(() => {
     let isMounted = true;
     fetch(`https://github-contributions-api.jogruber.de/v4/Mohamed-Arif-J?y=all&t=${Date.now()}`, {
@@ -150,6 +142,44 @@ export default function GitHubContributionChart() {
     };
   }, []);
 
+  // Trigger hero-like particle fly-in when scrolled into view
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return undefined;
+
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+      setIsAssembled(true);
+      return undefined;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            setIsAssembled(true);
+          }
+        });
+      },
+      { threshold: 0.16 }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // Replay smooth side-flying particle assembly when switching year
+  const handleYearChange = (yr) => {
+    if (yr === selectedYear) return;
+    setIsAssembled(false);
+    setSelectedYear(yr);
+    setAnimCycle((c) => c + 1);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setIsAssembled(true);
+      });
+    });
+  };
+
   const years = useMemo(() => {
     const rawYears = Object.keys(contributionData?.total || {}).map(Number);
     return rawYears.length ? rawYears.sort((a, b) => b - a) : [2026, 2025, 2024];
@@ -159,8 +189,13 @@ export default function GitHubContributionChart() {
     return computeYearData(selectedYear, contributionData);
   }, [selectedYear, contributionData]);
 
+  const weekCount = Math.max(1, currentData.weeks.length);
+
   return (
-    <div className="gh-chart-container reveal-card">
+    <div
+      ref={containerRef}
+      className={`gh-chart-container ${isAssembled ? 'is-assembled' : ''}`}
+    >
       {/* Chart Header */}
       <div className="gh-chart-header">
         <div className="gh-chart-title-wrap">
@@ -197,16 +232,16 @@ export default function GitHubContributionChart() {
         </div>
       </div>
 
-      {/* Interactive Heatmap Scrollable Wrapper */}
+      {/* Responsive Heatmap Wrapper */}
       <div className="gh-heatmap-scroll" data-lenis-prevent="true">
-        <div className="gh-heatmap-inner" style={{ minWidth: `${Math.max(540, currentData.weeks.length * 14 + 40)}px` }}>
-          {/* Months header aligned by column position */}
+        <div className="gh-heatmap-inner">
+          {/* Months header proportionally aligned across columns */}
           <div className="gh-months-row-rel">
             {currentData.months.map(({ month, col }) => (
               <span
                 key={`${month}-${col}`}
                 className="gh-month-label"
-                style={{ left: `${30 + col * 14}px` }}
+                style={{ left: `calc(28px + (100% - 28px) * ${(col / weekCount).toFixed(4)})` }}
               >
                 {month}
               </span>
@@ -215,7 +250,7 @@ export default function GitHubContributionChart() {
 
           <div className="gh-grid-body">
             {/* Day of week labels */}
-            <div className="gh-days-col">
+            <div className="gh-days-col" aria-hidden="true">
               {DAY_LABELS.map((d, idx) => (
                 <span key={idx} className="gh-day-label">
                   {d.label}
@@ -223,31 +258,45 @@ export default function GitHubContributionChart() {
               ))}
             </div>
 
-            {/* Commit Matrix */}
-            <div className="gh-matrix">
+            {/* Commit Particle Matrix (no click/hover popup) */}
+            <div
+              key={`${selectedYear}-${animCycle}`}
+              className="gh-matrix"
+              style={{ '--gh-weeks': weekCount }}
+              aria-label={`GitHub contributions chart for ${selectedYear}`}
+            >
               {currentData.weeks.map((week, wIdx) => (
                 <div key={wIdx} className="gh-matrix-col">
                   {week.map((day, dIdx) => {
                     if (!day) {
-                      return <div key={dIdx} className="gh-cell gh-cell-empty" />;
+                      return <div key={dIdx} className="gh-cell gh-cell-empty" aria-hidden="true" />;
                     }
+
+                    // Hero-style side-flying trajectory: cells fly in from left/right sides & arrange
+                    const seed = wIdx * 7 + dIdx + 1 + selectedYear;
+                    const r1 = seededRand(seed);
+                    const r2 = seededRand(seed + 137.5);
+                    const r3 = seededRand(seed + 291.7);
+                    const isRightSide = wIdx >= weekCount / 2;
+                    const sideSign = isRightSide ? 1 : -1;
+                    const distX = 90 + r1 * 190;
+                    const driftY = (r2 - 0.5) * 90;
+                    const rot = (r3 - 0.5) * 65;
+                    // Stagger from center edges smoothly outward
+                    const distFromEdge = isRightSide ? weekCount - wIdx : wIdx;
+                    const delayMs = Math.round(distFromEdge * 14 + r2 * 220);
 
                     return (
                       <div
                         key={dIdx}
-                        className={`gh-cell gh-level-${day.level}`}
-                        onMouseEnter={(e) => {
-                          const rect = e.currentTarget.getBoundingClientRect();
-                          setHoveredCell({
-                            date: formatDisplayDate(day.date),
-                            count: day.count,
-                            x: rect.left + rect.width / 2,
-                            y: rect.top,
-                          });
+                        className={`gh-cell gh-particle-cell gh-level-${day.level}`}
+                        style={{
+                          '--fly-x': `${(sideSign * distX).toFixed(0)}px`,
+                          '--fly-y': `${driftY.toFixed(0)}px`,
+                          '--fly-rot': `${rot.toFixed(1)}deg`,
+                          '--fly-delay': `${delayMs}ms`,
                         }}
-                        onMouseLeave={() => setHoveredCell(null)}
-                        data-count={day.count}
-                        data-date={day.date}
+                        aria-hidden="true"
                       />
                     );
                   })}
@@ -256,40 +305,20 @@ export default function GitHubContributionChart() {
             </div>
           </div>
 
-          {/* Floating Tooltip */}
-          {hoveredCell && (
-            <div
-              className="gh-cell-tooltip"
-              style={{
-                position: 'fixed',
-                left: `${hoveredCell.x}px`,
-                top: `${hoveredCell.y - 10}px`,
-                transform: 'translate(-50%, -100%)',
-              }}
-            >
-              <strong>
-                {hoveredCell.count === 0
-                  ? 'No contributions'
-                  : `${hoveredCell.count} contribution${hoveredCell.count > 1 ? 's' : ''}`}
-              </strong>{' '}
-              on {hoveredCell.date}
-            </div>
-          )}
-
           {/* Legend */}
-          <div className="gh-legend-row">
+          <div className="gh-legend-row" aria-hidden="true">
             <span className="gh-legend-text">Less</span>
-            <div className="gh-cell gh-level-0" title="0 contributions" />
-            <div className="gh-cell gh-level-1" title="1-3 contributions" />
-            <div className="gh-cell gh-level-2" title="4-6 contributions" />
-            <div className="gh-cell gh-level-3" title="7-9 contributions" />
-            <div className="gh-cell gh-level-4" title="10+ contributions" />
+            <div className="gh-cell gh-level-0" />
+            <div className="gh-cell gh-level-1" />
+            <div className="gh-cell gh-level-2" />
+            <div className="gh-cell gh-level-3" />
+            <div className="gh-cell gh-level-4" />
             <span className="gh-legend-text">More</span>
           </div>
         </div>
       </div>
 
-      {/* Year Switcher Buttons underneath chart */}
+      {/* Year Switcher Buttons */}
       <div className="gh-year-buttons">
         <span className="gh-year-prompt">Select Year:</span>
         <div className="gh-year-tabs">
@@ -298,7 +327,7 @@ export default function GitHubContributionChart() {
               type="button"
               key={yr}
               className={`gh-year-btn ${selectedYear === yr ? 'is-active' : ''}`}
-              onClick={() => setSelectedYear(yr)}
+              onClick={() => handleYearChange(yr)}
             >
               {yr}
             </button>

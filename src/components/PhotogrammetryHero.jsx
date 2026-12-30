@@ -1211,100 +1211,25 @@ export default function PhotogrammetryHero({ theme = 'light', onTransitionComple
       startTime: null,
     };
 
-    const handlePointerMove = (e) => {
-      const rect = container.getBoundingClientRect();
-      const insideHero =
-        e.clientY >= rect.top &&
-        e.clientY <= rect.bottom &&
-        e.clientX >= rect.left &&
-        e.clientX <= rect.right;
-
-      const wasInside = mouse.inside;
-      mouse.inside = insideHero;
-      if (!insideHero) {
-        trail[0].holding = false;
-        trail[0].targetOut = 0.0;
-        return;
-      }
-
-      const u = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-      const v = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-      mouse.uvX = u;
-      mouse.uvY = v;
-      mouse.targetX = (u * 2 - 1) * 20;
-      mouse.targetY = -(v * 2 - 1) * 12;
-
-      if (!transitionDoneRef.current || prefersReduced) return;
-
-      // Fresh random hole shape each time pointer enters the hero
-      if (!wasInside) {
-        const fresh = nextDistinctSeed();
-        trail[0].seed = fresh;
-        trailSeedUniform[0] = fresh;
-        trail[0].out = Math.min(trail[0].out, 0.12);
-      }
-
-      // Save previous slot 0 coordinates so trailing stamp stays planted without shifting
-      const prevSlotU = trail[0].uv.x;
-      const prevSlotV = trail[0].uv.y;
-
-      // Active patch slot smoothly follows cursor
-      trail[0].uv.set(u, v);
-      trail[0].holding = true;
-      trail[0].targetOut = 1.0;
-
-      // As cursor moves across portrait, preserve current shape in a trailing slot (zero flicker!)
-      // and bloom a fresh random shape smoothly at the new pointer spot.
-      const now = performance.now();
-      const movedPx = Math.hypot(e.clientX - mouse.lastStampX, e.clientY - mouse.lastStampY);
-      if (movedPx > 38 && now - mouse.lastStampTime > 95) {
-        const s = trail[writeSlot];
-        s.uv.set(prevSlotU, prevSlotV);
-        s.out = Math.max(trail[0].out, 0.55);
-        s.targetOut = 0.0;
-        const carrySeed = movedPx > 82 ? trail[0].seed : nextDistinctSeed();
-        s.seed = carrySeed;
-        trailSeedUniform[writeSlot] = carrySeed;
-        s.holding = false;
-        writeSlot = 1 + (writeSlot % (MAX_STAMPS - 1));
-
-        // On larger sweeps, let slot 0 smoothly bloom a brand-new random silhouette
-        if (movedPx > 82) {
-          const freshActiveSeed = nextDistinctSeed();
-          trail[0].seed = freshActiveSeed;
-          trailSeedUniform[0] = freshActiveSeed;
-          trail[0].out = 0.0;
-        }
-
-        mouse.lastStampX = e.clientX;
-        mouse.lastStampY = e.clientY;
-        mouse.lastStampTime = now;
-      }
-    };
-
-    const handlePointerLeaveWindow = () => {
+    const handlePointerMove = () => {
+      // Hover patch & cursor parallax disabled so the portrait stays clean and static.
       mouse.inside = false;
+      mouse.targetX = 0;
+      mouse.targetY = 0;
       trail[0].holding = false;
       trail[0].targetOut = 0.0;
     };
 
-    const handlePointerDown = (e) => {
-      if (prefersReduced || !transitionDoneRef.current) return;
-      const target = e.target;
-      if (target && typeof target.closest === 'function' && target.closest('a, button, input, textarea')) {
-        return;
-      }
-      const rect = container.getBoundingClientRect();
-      if (
-        e.clientY >= rect.top &&
-        e.clientY <= rect.bottom &&
-        e.clientX >= rect.left &&
-        e.clientX <= rect.right
-      ) {
-        ripple.uvX = (e.clientX - rect.left) / Math.max(1, rect.width);
-        ripple.uvY = (e.clientY - rect.top) / Math.max(1, rect.height);
-        ripple.startTime = performance.now();
-      }
+    const handlePointerLeaveWindow = () => {
+      mouse.inside = false;
+      mouse.targetX = 0;
+      mouse.targetY = 0;
+      trail[0].holding = false;
+      trail[0].targetOut = 0.0;
+    };
+
+    const handlePointerDown = () => {
+      // Click ripple disabled.
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
@@ -1569,42 +1494,16 @@ export default function PhotogrammetryHero({ theme = 'light', onTransitionComple
         stateRef.current.camOrbitBurstStart === null;
       transitionDoneRef.current = isTransitionSettled;
 
-      // Frame-rate–independent exponential smoothing for silky opening & return
-      const openAlpha = 1 - Math.exp(-5.4 * dt);
-      const closeAlpha = 1 - Math.exp(-2.8 * dt);
-      let anyActive = 0;
-      if (!isTransitionSettled || prefersReduced) {
-        for (let i = 0; i < MAX_STAMPS; i++) {
-          trail[i].out = 0;
-          trail[i].targetOut = 0;
-          trailOutUniform[i] = 0;
-        }
-        ripple.startTime = null;
-      } else {
-        for (let i = 0; i < MAX_STAMPS; i++) {
-          const s = trail[i];
-          if (i === 0 && s.holding) {
-            s.out += (1.0 - s.out) * openAlpha;
-          } else {
-            s.out += (0.0 - s.out) * closeAlpha;
-            if (s.out < 0.003) s.out = 0;
-          }
-          trailOutUniform[i] = s.out;
-          if (s.out > anyActive) anyActive = s.out;
-        }
+      // Hover patch & click ripple permanently disabled
+      const anyActive = 0;
+      for (let i = 0; i < MAX_STAMPS; i++) {
+        trail[i].out = 0;
+        trail[i].targetOut = 0;
+        trailOutUniform[i] = 0;
       }
-
-      let rippleT = 0;
-      let rippleActive = 0;
-      if (ripple.startTime !== null) {
-        const rt = (now - ripple.startTime) / 1450;
-        if (rt >= 1) {
-          ripple.startTime = null;
-        } else {
-          rippleT = easeOutCubic(rt);
-          rippleActive = 1.0;
-        }
-      }
+      ripple.startTime = null;
+      const rippleT = 0;
+      const rippleActive = 0;
 
       if (patchMat) {
         patchMat.uniforms.uTime.value = now * 0.001;

@@ -74,44 +74,67 @@ export default function Skills() {
     []
   );
 
-  // GSAP Horizontal Scroll Pinning (Desktop > 860px)
+  // Silky 120fps native sticky horizontal scroll (Desktop > 860px)
+  // Avoids GSAP pin-spacer reparenting + double-scrub lag with Lenis!
   useEffect(() => {
     const section = sectionRef.current;
     const track = trackRef.current;
     if (!section || !track) return undefined;
 
-    const mm = gsap.matchMedia();
+    let rafId = null;
+    let currentX = 0;
+    let targetX = 0;
+    let maxDist = 0;
+    let lastTime = performance.now();
+    let isDesktop = window.innerWidth > 860;
 
-    mm.add('(min-width: 861px)', () => {
-      // Calculate total horizontal scroll distance
-      const getScrollDistance = () => {
-        return Math.max(0, track.scrollWidth - window.innerWidth + 80);
-      };
+    const recalc = () => {
+      isDesktop = window.innerWidth > 860;
+      if (!isDesktop) {
+        section.style.height = '';
+        track.style.transform = '';
+        maxDist = 0;
+        currentX = 0;
+        targetX = 0;
+        return;
+      }
 
-      const tween = gsap.to(track, {
-        x: () => -getScrollDistance(),
-        ease: 'none',
-        scrollTrigger: {
-          trigger: section,
-          start: 'top top',
-          end: () => `+=${getScrollDistance()}`,
-          pin: true,
-          scrub: 0.85,
-          invalidateOnRefresh: true,
-          anticipatePin: 1,
-        },
-      });
+      maxDist = Math.max(0, track.scrollWidth - window.innerWidth + 80);
+      section.style.height = `${Math.round(maxDist + window.innerHeight)}px`;
+    };
 
-      return () => {
-        tween.kill();
-        if (tween.scrollTrigger) {
-          tween.scrollTrigger.kill();
-        }
-      };
-    });
+    const tick = (now) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
+      lastTime = now;
+
+      if (isDesktop && maxDist > 0) {
+        const rect = section.getBoundingClientRect();
+        const scrolled = Math.max(0, Math.min(maxDist, -rect.top));
+        targetX = scrolled;
+
+        // Crisp frame-rate independent exponential smoothing
+        const alpha = 1 - Math.exp(-16 * dt);
+        currentX += (targetX - currentX) * alpha;
+        if (Math.abs(targetX - currentX) < 0.15) currentX = targetX;
+
+        track.style.transform = `translate3d(${-currentX.toFixed(2)}px, 0, 0)`;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    recalc();
+    const ro = new ResizeObserver(recalc);
+    ro.observe(track);
+    window.addEventListener('resize', recalc, { passive: true });
+    rafId = requestAnimationFrame(tick);
 
     return () => {
-      mm.revert();
+      if (rafId != null) cancelAnimationFrame(rafId);
+      ro.disconnect();
+      window.removeEventListener('resize', recalc);
+      section.style.height = '';
+      track.style.transform = '';
     };
   }, []);
 

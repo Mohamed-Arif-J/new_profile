@@ -120,11 +120,11 @@ export default function App() {
   // Lenis Smooth Scroll
   useEffect(() => {
     const lenis = new Lenis({
-      duration: 1.2,
+      duration: 1.35,
       easing: (t) => Math.min(1, 1.001 - 2 ** (-10 * t)),
       smoothWheel: true,
-      wheelMultiplier: 0.9,
-      touchMultiplier: 1.5,
+      wheelMultiplier: 0.85,
+      touchMultiplier: 1.35,
     });
 
     setLenisInstance(lenis);
@@ -151,9 +151,9 @@ export default function App() {
         gsap.utils.toArray('.reveal-title').forEach((title) => {
           gsap.fromTo(
             title,
-            { y: 35, opacity: 0 },
+            { y: 26, opacity: 0 },
             {
-              y: 0, opacity: 1, duration: 0.85, ease: 'power3.out',
+              y: 0, opacity: 1, duration: 0.95, ease: 'power3.out',
               scrollTrigger: { trigger: title, start: 'top 90%' },
             }
           );
@@ -163,9 +163,9 @@ export default function App() {
         gsap.utils.toArray('.reveal-line').forEach((line) => {
           gsap.fromTo(
             line,
-            { x: -20, opacity: 0 },
+            { x: -16, opacity: 0 },
             {
-              x: 0, opacity: 1, duration: 0.75, ease: 'power3.out',
+              x: 0, opacity: 1, duration: 0.85, ease: 'power3.out',
               scrollTrigger: { trigger: line, start: 'top 92%' },
             }
           );
@@ -175,9 +175,9 @@ export default function App() {
         gsap.utils.toArray('.reveal-fade').forEach((el) => {
           gsap.fromTo(
             el,
-            { y: 30, opacity: 0 },
+            { y: 22, opacity: 0 },
             {
-              y: 0, opacity: 1, duration: 0.8, ease: 'power3.out',
+              y: 0, opacity: 1, duration: 0.9, ease: 'power3.out',
               scrollTrigger: { trigger: el, start: 'top 92%' },
             }
           );
@@ -187,9 +187,9 @@ export default function App() {
         gsap.utils.toArray('.reveal-card').forEach((card) => {
           gsap.fromTo(
             card,
-            { y: 35, opacity: 0 },
+            { y: 24, opacity: 0 },
             {
-              y: 0, opacity: 1, duration: 0.8, ease: 'power3.out',
+              y: 0, opacity: 1, duration: 0.9, ease: 'power3.out',
               scrollTrigger: { trigger: card, start: 'top 92%' },
             }
           );
@@ -208,7 +208,7 @@ export default function App() {
                 trigger: container,
                 start: 'top 80%',
                 end: 'bottom 80%',
-                scrub: true,
+                scrub: 0.9,
               },
             }
           );
@@ -219,7 +219,7 @@ export default function App() {
             node,
             { scale: 0, opacity: 0 },
             {
-              scale: 1, opacity: 1, duration: 0.5, ease: 'back.out(2)',
+              scale: 1, opacity: 1, duration: 0.65, ease: 'back.out(1.5)',
               scrollTrigger: { trigger: node, start: 'top 88%' },
             }
           );

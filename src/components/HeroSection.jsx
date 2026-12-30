@@ -30,7 +30,7 @@ export default function HeroSection({ lenis, theme = 'light' }) {
           trigger: container,
           start: 'top top',
           end: 'bottom top',
-          scrub: 0.8,
+          scrub: 1.15,
         },
       });
 

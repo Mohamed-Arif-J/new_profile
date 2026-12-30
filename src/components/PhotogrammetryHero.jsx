@@ -64,51 +64,72 @@ const COMMON_GLSL = /* glsl */ `
   }
 
   // Irregular organic + voxel-stepped torn patch signed distance (<= 0 inside patch, > 0 outside)
-  float irregularPatchSD(vec2 posUV, vec2 centerUV, vec2 viewSize, float time, float seedBias) {
-    // Aspect-corrected offset in normalized "screen min-dim" units
+  // Generates genuinely varied random silhouettes per seed: rotated, asymmetrically stretched,
+  // multi-lobed, with subtle eroded edges.
+  float irregularPatchSD(vec2 posUV, vec2 centerUV, vec2 viewSize, float time, float seedBias, float outAmt) {
     float minDim = max(1.0, min(viewSize.x, viewSize.y));
     vec2 deltaPx = (posUV - centerUV) * viewSize;
-    // Slight quantized voxel stepping along outer boundary so it reads like a torn digital patch
-    vec2 stepPx = floor(deltaPx / 7.0 + 0.5) * 7.0;
-    vec2 pPx = mix(deltaPx, stepPx, 0.36);
+
+    // Derive deterministic random shape parameters from seedBias
+    float rRot   = hash21(vec2(seedBias * 17.3, 3.7)) * 6.283185;
+    float rAspX  = mix(0.68, 1.48, hash21(vec2(seedBias * 29.1, 7.3)));
+    float rAspY  = mix(0.64, 1.38, hash21(vec2(seedBias * 41.7, 11.9)));
+    float rLobe1 = floor(mix(2.0, 5.0, hash21(vec2(seedBias * 13.9, 19.4))));
+    float rLobe2 = floor(mix(4.0, 8.0, hash21(vec2(seedBias * 53.3, 23.1))));
+    float rPh1   = hash21(vec2(seedBias * 67.7, 5.1)) * 6.283185;
+    float rPh2   = hash21(vec2(seedBias * 79.3, 13.7)) * 6.283185;
+    float rSize  = mix(0.80, 1.18, hash21(vec2(seedBias * 23.7, 31.3)));
+
+    // Rotate & anisotropically scale so each hole has a distinct shape (slivers, blots, tears)
+    float cs = cos(rRot);
+    float sn = sin(rRot);
+    vec2 rotPx = vec2(deltaPx.x * cs - deltaPx.y * sn, deltaPx.x * sn + deltaPx.y * cs);
+    vec2 warpedPx = vec2(rotPx.x / rAspX, rotPx.y / rAspY);
+
+    // Subtle quantized voxel stepping along outer boundary
+    vec2 stepPx = floor(warpedPx / 6.0 + 0.5) * 6.0;
+    vec2 pPx = mix(warpedPx, stepPx, 0.32);
 
     float distPx = length(pPx);
     float ang = distPx > 0.001 ? atan(pPx.y, pPx.x) : 0.0;
 
-    // Multi-lobe organic asymmetry + slowly breathing fBM erosion
-    float baseR = minDim * 0.056;
+    // Static-biased organic irregularity with very gentle breathing drift
+    float baseR = minDim * 0.048 * rSize * (0.35 + 0.65 * clamp(outAmt, 0.0, 1.0));
     float wobble =
-      sin(ang * 3.0 + time * 0.9 + seedBias * 6.2831) * 0.22 +
-      cos(ang * 5.0 - time * 0.7 + seedBias * 4.1) * 0.14 +
-      sin(ang * 7.0 + time * 1.15) * 0.07;
-    float noiseWarp = (fbm2(pPx * 0.042 + vec2(time * 0.18 + seedBias * 11.0, -time * 0.14)) - 0.5) * 0.62;
-    float localR = baseR * clamp(0.92 + wobble + noiseWarp, 0.48, 1.48);
+      sin(ang * rLobe1 + rPh1 + time * 0.16) * 0.28 +
+      cos(ang * rLobe2 - rPh2 - time * 0.12) * 0.18 +
+      sin(ang * 3.0 + rPh1 * 1.7 + seedBias * 6.2831) * 0.15;
+    float noiseWarp = (fbm2(pPx * 0.048 + vec2(seedBias * 19.0 + time * 0.04, seedBias * 11.0 - time * 0.03)) - 0.5) * 0.72;
+    float localR = baseR * clamp(0.88 + wobble + noiseWarp, 0.40, 1.42);
 
     return (distPx - localR) / max(1.0, baseR);
   }
 
-  // Evaluates ballistic off-screen particle ejection reading trail/ripple uniforms directly
-  // (avoids passing array arguments in GLSL ES 1.00 for universal WebGL1/WebGL2 compatibility)
+  // Evaluates gentle, sparse pixel lift-away & smooth return reading trail/ripple uniforms directly.
+  // Only a small fraction of pixels actually fly away slightly so the screen never fills up.
   // Returns vec4(offsetX, offsetY, offsetZ, rimBoost)
-  vec4 computeEjectionField(vec2 targetXY, float seed) {
+  vec4 computeEjectionField(vec2 targetXY, float seed, float selectivity) {
     vec3 totalOffset = vec3(0.0);
     float maxRim = 0.0;
 
-    if (uAnyActive > 0.005) {
+    // Deterministic per-particle selector: only a curated subset flies away slightly
+    float pick = hash21(vec2(seed * 37.13 + 1.7, seed * 91.71 + 4.3));
+    float flyMask = smoothstep(selectivity, min(0.99, selectivity + 0.14), pick);
+
+    if (uAnyActive > 0.004) {
       vec2 posUV = vec2(targetXY.x / max(1.0, uViewSize.x) + 0.5, 0.5 - targetXY.y / max(1.0, uViewSize.y));
 
       for (int i = 0; i < MAX_STAMPS; i++) {
         float outAmt = uTrailOut[i];
-        if (outAmt <= 0.005) continue;
+        if (outAmt <= 0.004) continue;
 
-        float sd = irregularPatchSD(posUV, uTrailUV[i], uViewSize, uTime, uTrailSeed[i]);
+        float sd = irregularPatchSD(posUV, uTrailUV[i], uViewSize, uTime, uTrailSeed[i], outAmt);
 
-        // Inside irregular torn patch (sd < 0.12): launch particles violently outward & past camera off-screen!
-        // Right outside edge (0.0 -> 0.58): smaller fringe lift & luminous rim highlight
-        float insideMask = 1.0 - smoothstep(-0.18, 0.34, sd);
-        float rimBand = exp(-pow((sd - 0.08) / 0.24, 2.0)) * outAmt;
+        // Smooth organic falloff inside the random-shaped hole + soft rim around the tear edge
+        float insideMask = 1.0 - smoothstep(-0.22, 0.30, sd);
+        float rimBand = exp(-pow((sd - 0.08) / 0.26, 2.0)) * outAmt;
 
-        if (insideMask > 0.002 || rimBand > 0.005) {
+        if (insideMask > 0.002 || rimBand > 0.004) {
           vec2 centerWorld = vec2(uTrailUV[i].x - 0.5, 0.5 - uTrailUV[i].y) * uViewSize;
           vec2 delta = targetXY - centerWorld;
           float dLen = length(delta);
@@ -117,18 +138,25 @@ const COMMON_GLSL = /* glsl */ `
             : vec2(cos(seed * 6.2831), sin(seed * 6.2831));
           vec2 tangent = vec2(-radialDir.y, radialDir.x);
 
-          // Deterministic ballistic spread so particles shoot off the screen along dramatic 3D streaks
-          float scatterAngle = (seed - 0.5) * 1.15;
+          // Gentle swirling scatter angle so selected pixels float outward gracefully
+          float scatterAngle = (seed - 0.5) * 1.45;
           vec2 launchDir = normalize(radialDir + tangent * scatterAngle);
 
-          // Distance factor: center tears hardest & farthest off-screen; return curve brings them straight home!
-          float travel = (340.0 + seed * 680.0) * insideMask * outAmt * outAmt;
-          float zBoost = (210.0 + seed * 290.0) * insideMask * outAmt;
-          float rimLift = rimBand * (24.0 + seed * 26.0);
+          // Smooth cubic-like ramp for silky departure and return
+          float smoothOut = outAmt * outAmt * (3.0 - 2.0 * outAmt);
 
-          totalOffset.xy += launchDir * (travel + rimLift * 0.55);
-          totalOffset.z += zBoost + rimLift * 1.15;
-          maxRim = max(maxRim, rimBand);
+          // Only selected particles fly slightly away; non-selected stay gently parted near the hole
+          float selectedTravel = (38.0 + seed * 76.0) * flyMask;
+          float baseNudge = (6.0 + seed * 10.0) * (1.0 - flyMask);
+          float travel = (selectedTravel + baseNudge) * insideMask * smoothOut;
+
+          // Subtle 3D z-lift (never rockets into the camera or blows up over the screen)
+          float zBoost = ((16.0 + seed * 32.0) * flyMask + 4.0 * (1.0 - flyMask)) * insideMask * smoothOut;
+          float rimLift = rimBand * (8.0 + seed * 14.0) * mix(0.28, 1.0, flyMask);
+
+          totalOffset.xy += launchDir * (travel + rimLift * 0.45);
+          totalOffset.z += zBoost + rimLift * 0.65;
+          maxRim = max(maxRim, rimBand * mix(0.32, 1.0, flyMask));
         }
       }
     }
@@ -137,15 +165,15 @@ const COMMON_GLSL = /* glsl */ `
       vec2 ripWorld = vec2(uRippleUV.x - 0.5, 0.5 - uRippleUV.y) * uViewSize;
       vec2 rDelta = targetXY - ripWorld;
       float rDist = length(rDelta);
-      float maxR = length(uViewSize) * 0.95;
+      float maxR = length(uViewSize) * 0.90;
       float waveFront = uRippleT * maxR;
       float band = abs(rDist - waveFront);
-      float bandWidth = min(uViewSize.x, uViewSize.y) * 0.11;
+      float bandWidth = min(uViewSize.x, uViewSize.y) * 0.12;
       float ripEnv = exp(-pow(band / max(1.0, bandWidth), 2.0)) * (1.0 - uRippleT) * uRippleActive;
       vec2 rDir = rDist > 0.001 ? rDelta / rDist : vec2(1.0, 0.0);
-      totalOffset.xy += rDir * ripEnv * 58.0;
-      totalOffset.z += ripEnv * 65.0;
-      maxRim = max(maxRim, ripEnv * 0.95);
+      totalOffset.xy += rDir * ripEnv * 26.0 * mix(0.45, 1.0, flyMask);
+      totalOffset.z += ripEnv * 24.0 * mix(0.45, 1.0, flyMask);
+      maxRim = max(maxRim, ripEnv * 0.55);
     }
 
     return vec4(totalOffset, clamp(maxRim, 0.0, 1.0));
@@ -154,7 +182,7 @@ const COMMON_GLSL = /* glsl */ `
 
 /**
  * Fullscreen irregular torn-patch layer (rendered strictly behind flying voxels via renderOrder = 0).
- * White micro-detailed void in Light theme, deep black micro-detailed void in Dark theme.
+ * Subtle recessed void matching the exact random-shaped hole from COMMON_GLSL.
  */
 const PATCH_VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
@@ -208,25 +236,40 @@ const PATCH_FRAGMENT_SHADER = /* glsl */ `
   float irregularPatchSD(vec2 posUV, vec2 centerUV, vec2 viewSize, float time, float seedBias, float outAmt) {
     float minDim = max(1.0, min(viewSize.x, viewSize.y));
     vec2 deltaPx = (posUV - centerUV) * viewSize;
-    vec2 stepPx = floor(deltaPx / 7.0 + 0.5) * 7.0;
-    vec2 pPx = mix(deltaPx, stepPx, 0.36);
+
+    float rRot   = hash21(vec2(seedBias * 17.3, 3.7)) * 6.283185;
+    float rAspX  = mix(0.68, 1.48, hash21(vec2(seedBias * 29.1, 7.3)));
+    float rAspY  = mix(0.64, 1.38, hash21(vec2(seedBias * 41.7, 11.9)));
+    float rLobe1 = floor(mix(2.0, 5.0, hash21(vec2(seedBias * 13.9, 19.4))));
+    float rLobe2 = floor(mix(4.0, 8.0, hash21(vec2(seedBias * 53.3, 23.1))));
+    float rPh1   = hash21(vec2(seedBias * 67.7, 5.1)) * 6.283185;
+    float rPh2   = hash21(vec2(seedBias * 79.3, 13.7)) * 6.283185;
+    float rSize  = mix(0.80, 1.18, hash21(vec2(seedBias * 23.7, 31.3)));
+
+    float cs = cos(rRot);
+    float sn = sin(rRot);
+    vec2 rotPx = vec2(deltaPx.x * cs - deltaPx.y * sn, deltaPx.x * sn + deltaPx.y * cs);
+    vec2 warpedPx = vec2(rotPx.x / rAspX, rotPx.y / rAspY);
+
+    vec2 stepPx = floor(warpedPx / 6.0 + 0.5) * 6.0;
+    vec2 pPx = mix(warpedPx, stepPx, 0.32);
 
     float distPx = length(pPx);
     float ang = distPx > 0.001 ? atan(pPx.y, pPx.x) : 0.0;
 
-    float baseR = minDim * 0.056 * (0.42 + 0.58 * outAmt);
+    float baseR = minDim * 0.048 * rSize * (0.35 + 0.65 * clamp(outAmt, 0.0, 1.0));
     float wobble =
-      sin(ang * 3.0 + time * 0.9 + seedBias * 6.2831) * 0.22 +
-      cos(ang * 5.0 - time * 0.7 + seedBias * 4.1) * 0.14 +
-      sin(ang * 7.0 + time * 1.15) * 0.07;
-    float noiseWarp = (fbm2(pPx * 0.042 + vec2(time * 0.18 + seedBias * 11.0, -time * 0.14)) - 0.5) * 0.62;
-    float localR = baseR * clamp(0.92 + wobble + noiseWarp, 0.48, 1.48);
+      sin(ang * rLobe1 + rPh1 + time * 0.16) * 0.28 +
+      cos(ang * rLobe2 - rPh2 - time * 0.12) * 0.18 +
+      sin(ang * 3.0 + rPh1 * 1.7 + seedBias * 6.2831) * 0.15;
+    float noiseWarp = (fbm2(pPx * 0.048 + vec2(seedBias * 19.0 + time * 0.04, seedBias * 11.0 - time * 0.03)) - 0.5) * 0.72;
+    float localR = baseR * clamp(0.88 + wobble + noiseWarp, 0.40, 1.42);
 
     return (distPx - localR) / max(1.0, baseR);
   }
 
   void main() {
-    if (uAnyActive <= 0.005) discard;
+    if (uAnyActive <= 0.004) discard;
 
     // Convert GL bottom-left vUv to top-left screen UV matching mouseUV
     vec2 screenUV = vec2(vUv.x, 1.0 - vUv.y);
@@ -236,7 +279,7 @@ const PATCH_FRAGMENT_SHADER = /* glsl */ `
     float strength = 0.0;
     for (int i = 0; i < MAX_STAMPS; i++) {
       float outAmt = uTrailOut[i];
-      if (outAmt <= 0.01) continue;
+      if (outAmt <= 0.008) continue;
       float sd = irregularPatchSD(screenUV, uTrailUV[i], uViewSize, uTime, uTrailSeed[i], outAmt);
       if (sd < minSD) {
         minSD = sd;
@@ -244,46 +287,49 @@ const PATCH_FRAGMENT_SHADER = /* glsl */ `
       }
     }
 
-    if (minSD > 0.32 || strength <= 0.01) discard;
+    if (minSD > 0.34 || strength <= 0.008) discard;
 
-    // Eroded pixel-chip mask along the outer border for raw digital-tear detail
+    // Smoothly feathered digital-tear contour so the hole never pops abruptly
     vec2 chipCell = floor(px / 5.0);
-    float chipRand = hash21(chipCell + floor(uTime * 6.0) * 0.13);
-    float interiorMask = 1.0 - smoothstep(-0.08, 0.04, minSD + (chipRand - 0.5) * 0.09);
+    float chipRand = hash21(chipCell + floor(uTime * 3.0) * 0.09);
+    float interiorMask = 1.0 - smoothstep(-0.18, 0.08, minSD + (chipRand - 0.5) * 0.08);
 
-    // Subtle interior architectural micro-grid + scanline + crosshair detail
+    // Subtle interior architectural micro-grid + delicate scanline
     vec2 dotGrid = fract(px / 9.0) - 0.5;
     float dotMark = 1.0 - smoothstep(0.11, 0.21, length(dotGrid));
-    float scanLine = 0.5 + 0.5 * sin(px.y * 0.95 - uTime * 3.8);
-    float microNoise = hash21(floor(px / 3.0)) * 0.06;
+    float scanLine = 0.5 + 0.5 * sin(px.y * 0.9 - uTime * 2.2);
+    float microNoise = hash21(floor(px / 3.0)) * 0.05;
 
-    // Light theme: detailed WHITE patch interior with slate technical micro-grid + crisp lime fracture rim
-    vec3 lightFill = vec3(0.99, 0.995, 0.99);
+    // Light theme: soft frosted light recess with slate micro-grid
+    vec3 lightFill = vec3(0.985, 0.99, 0.988);
     float lightShade = clamp(smoothstep(-0.95, 0.0, minSD), 0.0, 1.0);
-    lightFill -= vec3(0.055, 0.06, 0.075) * lightShade * 0.7;
-    lightFill -= vec3(0.10, 0.12, 0.16) * dotMark * 0.32;
-    lightFill -= vec3(0.03) * scanLine * 0.45 + microNoise * 0.35;
+    lightFill -= vec3(0.05, 0.055, 0.07) * lightShade * 0.6;
+    lightFill -= vec3(0.10, 0.12, 0.16) * dotMark * 0.28;
+    lightFill -= vec3(0.025) * scanLine * 0.4 + microNoise * 0.3;
 
-    // Dark theme: detailed BLACK patch interior with faint #E2F163/cyan scan matrix + luminous fracture rim
-    vec3 darkFill = vec3(0.012, 0.015, 0.02);
+    // Dark theme: soft deep recess with faint #E2F163 micro-grid
+    vec3 darkFill = vec3(0.015, 0.018, 0.024);
     float darkEdgeGlow = smoothstep(-0.55, 0.0, minSD);
-    darkFill += vec3(0.886, 0.945, 0.388) * dotMark * (0.09 + 0.12 * darkEdgeGlow);
-    darkFill += vec3(0.03, 0.04, 0.045) * scanLine * 0.4 + vec3(0.025) * microNoise;
+    darkFill += vec3(0.886, 0.945, 0.388) * dotMark * (0.07 + 0.10 * darkEdgeGlow);
+    darkFill += vec3(0.03, 0.04, 0.045) * scanLine * 0.35 + vec3(0.02) * microNoise;
 
     vec3 baseCol = mix(lightFill, darkFill, uIsDark);
 
-    // Sharp irregular fracture contour rim (#E2F163 signature highlight hugging the jagged tear)
-    float edgeLine = exp(-pow((minSD + 0.02) / 0.085, 2.0));
-    float outerPixelFlakes = step(0.62, chipRand) * (1.0 - smoothstep(0.02, 0.26, minSD)) * smoothstep(-0.04, 0.05, minSD);
+    // Delicate irregular fracture contour rim (#E2F163 accent)
+    float edgeLine = exp(-pow((minSD + 0.02) / 0.10, 2.0));
+    float outerPixelFlakes = step(0.72, chipRand) * (1.0 - smoothstep(0.02, 0.28, minSD)) * smoothstep(-0.04, 0.06, minSD);
 
     vec3 rimCol = mix(vec3(0.55, 0.65, 0.12), vec3(0.886, 0.945, 0.388), uIsDark);
-    vec3 finalCol = mix(baseCol, rimCol, clamp(edgeLine * mix(0.55, 0.85, uIsDark), 0.0, 0.9));
-    float alpha = max(interiorMask * smoothstep(0.0, 0.22, strength), max(edgeLine * 0.72, outerPixelFlakes * 0.85) * strength);
+    vec3 finalCol = mix(baseCol, rimCol, clamp(edgeLine * mix(0.38, 0.62, uIsDark), 0.0, 0.72));
 
-    // Slight crisp inner edge shading so patch reads like a recessed tear inside the voxel plane
-    finalCol = mix(finalCol, mix(vec3(0.08, 0.1, 0.12), vec3(0.95, 0.98, 0.75), uIsDark), outerPixelFlakes * 0.65);
+    float smoothStrength = strength * strength * (3.0 - 2.0 * strength);
+    float interiorAlpha = interiorMask * smoothStrength * 0.76;
+    float edgeAlpha = max(edgeLine * 0.48, outerPixelFlakes * 0.55) * smoothStrength;
+    float alpha = max(interiorAlpha, edgeAlpha);
 
-    gl_FragColor = vec4(finalCol, clamp(alpha, 0.0, 0.97));
+    finalCol = mix(finalCol, mix(vec3(0.10, 0.12, 0.14), vec3(0.92, 0.96, 0.72), uIsDark), outerPixelFlakes * 0.45);
+
+    gl_FragColor = vec4(finalCol, clamp(alpha, 0.0, 0.78));
   }
 `;
 
@@ -355,8 +401,8 @@ const BASE_VERTEX_SHADER = /* glsl */ `
     float wave = scanWaveIntensity(pos, uScanPos, uViewSize);
     pos.z += wave * (12.0 + aEdge * 10.0) * mix(0.35, 1.0, outsideFace);
 
-    // Ballistic off-screen particle ejection & return when hovered
-    vec4 eject = computeEjectionField(aTargetPos.xy, aSeed);
+    // Gentle, sparse pixel lift-away & smooth return when hovered (~26% of base pixels fly slightly)
+    vec4 eject = computeEjectionField(aTargetPos.xy, aSeed, 0.70);
     pos += eject.xyz;
     float ejectMag = length(eject.xyz);
 
@@ -364,21 +410,21 @@ const BASE_VERTEX_SHADER = /* glsl */ `
     float dist = max(35.0, -mvPosition.z);
 
     float basePx = uCellWorld * (uProjScale / dist) * aSizeFactor;
-    float arrivalScale = mix(1.16, 1.0, ease);
+    float arrivalScale = mix(1.14, 1.0, ease);
     float settledScale = mix(1.0, mix(0.64, 0.96, aEdge), uSettled);
-    float rimScale = 1.0 + wave * 0.28 + eject.w * 0.6 + clamp(ejectMag / 300.0, 0.0, 0.75);
+    float rimScale = 1.0 + wave * 0.22 + eject.w * 0.22 + clamp(ejectMag / 160.0, 0.0, 0.28);
 
     gl_PointSize = clamp(
       basePx * arrivalScale * settledScale * rimScale,
       1.15 * uPixelRatio,
-      20.0 * uPixelRatio
+      11.5 * uPixelRatio
     );
     gl_Position = projectionMatrix * mvPosition;
 
-    vec3 waveHighlight = mix(aColor * 1.32 + vec3(0.11, 0.13, 0.15), vec3(0.86, 0.95, 1.0), 0.28);
-    vec3 rimCol = mix(aColor * 1.4, vec3(0.886, 0.945, 0.388), 0.48);
-    vec3 c = mix(aColor, waveHighlight, clamp(wave * 0.62 * mix(0.42, 1.0, outsideFace), 0.0, 0.78));
-    c = mix(c, rimCol, clamp(eject.w * 0.78 + clamp(ejectMag / 320.0, 0.0, 0.45), 0.0, 0.9));
+    vec3 waveHighlight = mix(aColor * 1.24 + vec3(0.08, 0.10, 0.12), vec3(0.86, 0.95, 1.0), 0.22);
+    vec3 rimCol = mix(aColor * 1.22, vec3(0.886, 0.945, 0.388), 0.34);
+    vec3 c = mix(aColor, waveHighlight, clamp(wave * 0.55 * mix(0.42, 1.0, outsideFace), 0.0, 0.68));
+    c = mix(c, rimCol, clamp(eject.w * 0.36 + clamp(ejectMag / 140.0, 0.0, 0.26), 0.0, 0.55));
 
     float focalDist = 540.0;
     float dof = clamp(abs(dist - focalDist) / 390.0, 0.0, 1.0);
@@ -389,10 +435,10 @@ const BASE_VERTEX_SHADER = /* glsl */ `
     float settledInterior = mix(0.06, 0.40, pow(aEdge, 1.25)) * settledFaceMask;
     float marginFade = mix(1.0, 1.0 - aMargin * 0.95, uSettled);
 
-    // Flying ejected particles glow vividly as they shoot off-screen even if they started on the face!
-    float ejectWake = clamp(ejectMag / 90.0, 0.0, 1.0);
-    float baseAlpha = mix(revealAlpha, settledInterior, uSettled) + wave * 0.20 * mix(0.45, 1.0, outsideFace);
-    float finalAlpha = max(baseAlpha * marginFade, ejectWake * 0.92 + eject.w * 0.85) * nearFade;
+    // Gently lift flying pixel visibility without abrupt popping or harsh flashing
+    float ejectWake = smoothstep(6.0, 48.0, ejectMag) * 0.78;
+    float baseAlpha = mix(revealAlpha, settledInterior, uSettled) + wave * 0.18 * mix(0.45, 1.0, outsideFace);
+    float finalAlpha = max(baseAlpha * marginFade, ejectWake + eject.w * 0.38) * nearFade;
 
     vColor = c;
     vAlpha = clamp(finalAlpha, 0.0, 1.0);
@@ -483,8 +529,8 @@ const VOXEL_VERTEX_SHADER = /* glsl */ `
     pos.y += cos(t * (0.24 + aSeed * 0.3) + aSeed * 4.7123) * (driftAmt * 0.78);
     pos.z += sin(t * (0.20 + aSeed * 0.25) + aSeed * 9.4247) * (driftAmt * 1.15);
 
-    vec4 eject = computeEjectionField(aTargetPos.xy, aSeed);
-    pos += eject.xyz * 1.25;
+    vec4 eject = computeEjectionField(aTargetPos.xy, aSeed, 0.62);
+    pos += eject.xyz * 0.78;
     float ejectMag = length(eject.xyz);
 
     float fDist = faceEllipseDist(aTargetPos.xy, uViewSize, uFocusUV, uFaceRadiusUV);
@@ -497,23 +543,23 @@ const VOXEL_VERTEX_SHADER = /* glsl */ `
 
     float focalDist = 540.0;
     float dof = clamp(abs(dist - focalDist) / 260.0, 0.0, 1.0);
-    float pointSize = aSize * (uProjScale / dist) * (1.0 + dof * 0.72 + wave * 0.25 + eject.w * 0.45);
+    float pointSize = aSize * (uProjScale / dist) * (1.0 + dof * 0.62 + wave * 0.20 + eject.w * 0.18);
 
-    gl_PointSize = clamp(pointSize, 2.0 * uPixelRatio, 46.0 * uPixelRatio);
+    gl_PointSize = clamp(pointSize, 2.0 * uPixelRatio, 28.0 * uPixelRatio);
     gl_Position = projectionMatrix * mvPosition;
 
-    vec3 waveHighlight = mix(aColor * 1.35 + vec3(0.18, 0.21, 0.24), vec3(0.90, 0.96, 1.0), 0.35);
-    vec3 rimCol = mix(aColor * 1.3, vec3(0.886, 0.945, 0.388), 0.4);
-    vec3 c = mix(aColor, waveHighlight, clamp(wave * 0.65, 0.0, 0.8));
-    c = mix(c, rimCol, clamp(eject.w * 0.65, 0.0, 0.8));
+    vec3 waveHighlight = mix(aColor * 1.28 + vec3(0.14, 0.17, 0.20), vec3(0.90, 0.96, 1.0), 0.30);
+    vec3 rimCol = mix(aColor * 1.2, vec3(0.886, 0.945, 0.388), 0.30);
+    vec3 c = mix(aColor, waveHighlight, clamp(wave * 0.58, 0.0, 0.72));
+    c = mix(c, rimCol, clamp(eject.w * 0.38, 0.0, 0.55));
 
     float nearFade = smoothstep(32.0, 125.0, -mvPosition.z);
-    float baseAlpha = mix(0.56, 0.36, dof) * mix(0.78, 1.0, aDepthLayer);
+    float baseAlpha = mix(0.54, 0.34, dof) * mix(0.78, 1.0, aDepthLayer);
     float settledAlpha = mix(baseAlpha, baseAlpha * mix(0.45, 0.62, aDepthLayer), uSettled);
-    float ejectWake = clamp(ejectMag / 120.0, 0.0, 0.85);
+    float ejectWake = smoothstep(8.0, 56.0, ejectMag) * 0.58;
 
     vColor = c;
-    vAlpha = clamp(max((settledAlpha + wave * 0.24) * faceClear, ejectWake * 0.72 + eject.w * 0.35) * nearFade, 0.0, 0.92);
+    vAlpha = clamp(max((settledAlpha + wave * 0.20) * faceClear, ejectWake + eject.w * 0.22) * nearFade, 0.0, 0.84);
     vSoftness = mix(0.10, 0.52, dof);
     vWave = wave;
     vRim = eject.w;
@@ -584,25 +630,25 @@ const GLINT_VERTEX_SHADER = /* glsl */ `
     pos.y += cos(t * (0.36 + aSeed * 0.44) + aSeed * 4.7123) * 6.0;
     pos.z += sin(t * (0.30 + aSeed * 0.40) + aSeed * 9.4247) * 14.0;
 
-    vec4 eject = computeEjectionField(aTargetPos.xy, aSeed);
-    pos += eject.xyz * 1.15;
+    vec4 eject = computeEjectionField(aTargetPos.xy, aSeed, 0.58);
+    pos += eject.xyz * 0.82;
 
     float wave = scanWaveIntensity(pos, uScanPos, uViewSize);
     vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
     float dist = max(40.0, -mvPosition.z);
 
-    float twinkle = 0.72 + 0.28 * sin(t * (1.6 + aSeed * 2.2) + aSeed * 18.0);
-    float pointSize = aSize * (uProjScale / dist) * (0.9 + wave * 1.45 + eject.w * 1.4);
-    gl_PointSize = clamp(pointSize, 1.5 * uPixelRatio, 18.0 * uPixelRatio);
+    float twinkle = 0.72 + 0.28 * sin(t * (1.4 + aSeed * 1.8) + aSeed * 18.0);
+    float pointSize = aSize * (uProjScale / dist) * (0.9 + wave * 1.2 + eject.w * 0.55);
+    gl_PointSize = clamp(pointSize, 1.5 * uPixelRatio, 12.0 * uPixelRatio);
     gl_Position = projectionMatrix * mvPosition;
 
     float fDist = faceEllipseDist(aTargetPos.xy, uViewSize, uFocusUV, uFaceRadiusUV);
     float faceClear = smoothstep(0.75, 1.55, fDist);
 
-    vec3 c = mix(aColor * 1.15 + vec3(0.08), vec3(0.90, 0.96, 1.0), 0.35 + wave * 0.42);
-    c = mix(c, vec3(0.886, 0.945, 0.388), clamp(eject.w * 0.6, 0.0, 0.8));
+    vec3 c = mix(aColor * 1.12 + vec3(0.06), vec3(0.90, 0.96, 1.0), 0.32 + wave * 0.36);
+    c = mix(c, vec3(0.886, 0.945, 0.388), clamp(eject.w * 0.40, 0.0, 0.60));
     float nearFade = smoothstep(35.0, 120.0, -mvPosition.z);
-    float alpha = (mix(0.32, 0.22, uSettled) * twinkle + wave * 0.68) * nearFade * faceClear + eject.w * 0.75 * nearFade;
+    float alpha = (mix(0.30, 0.20, uSettled) * twinkle + wave * 0.55) * nearFade * faceClear + eject.w * 0.42 * nearFade;
 
     vColor = c;
     vAlpha = clamp(alpha, 0.0, 0.95);
@@ -1138,15 +1184,22 @@ export default function PhotogrammetryHero({ theme = 'light', onTransitionComple
       lastStampTime: 0,
     };
 
-    // Trail buffer: slot 0 tracks active pointer when inside hero; slots 1..5 hold trailing stamps flying back!
+    // Trail buffer: slot 0 tracks active pointer when inside hero; slots 1..5 hold trailing stamps relaxing back!
     const trail = Array.from({ length: MAX_STAMPS }, (_, i) => ({
       uv: new THREE.Vector2(0.5, 0.5),
       out: 0.0,
       targetOut: 0.0,
-      seed: (i * 0.37 + 0.13) % 1.0,
+      seed: ((i * 0.6180339 + Math.random() * 0.35) % 1.0 + 1.0) % 1.0,
       holding: false,
     }));
     let writeSlot = 1;
+    let lastFrameTime = performance.now();
+    let lastRandomSeed = Math.random();
+    const nextDistinctSeed = () => {
+      // Golden-ratio + jitter guarantees every new hole shape looks genuinely different
+      lastRandomSeed = (lastRandomSeed + 0.6180339887 + Math.random() * 0.23) % 1.0;
+      return lastRandomSeed;
+    };
 
     const trailUVUniform = trail.map((t) => t.uv);
     const trailOutUniform = new Float32Array(MAX_STAMPS);
@@ -1166,6 +1219,7 @@ export default function PhotogrammetryHero({ theme = 'light', onTransitionComple
         e.clientX >= rect.left &&
         e.clientX <= rect.right;
 
+      const wasInside = mouse.inside;
       mouse.inside = insideHero;
       if (!insideHero) {
         trail[0].holding = false;
@@ -1177,27 +1231,51 @@ export default function PhotogrammetryHero({ theme = 'light', onTransitionComple
       const v = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
       mouse.uvX = u;
       mouse.uvY = v;
-      mouse.targetX = (u * 2 - 1) * 24;
-      mouse.targetY = -(v * 2 - 1) * 15;
+      mouse.targetX = (u * 2 - 1) * 20;
+      mouse.targetY = -(v * 2 - 1) * 12;
 
       if (!transitionDoneRef.current || prefersReduced) return;
 
-      // Active patch slot follows cursor immediately
+      // Fresh random hole shape each time pointer enters the hero
+      if (!wasInside) {
+        const fresh = nextDistinctSeed();
+        trail[0].seed = fresh;
+        trailSeedUniform[0] = fresh;
+        trail[0].out = Math.min(trail[0].out, 0.12);
+      }
+
+      // Save previous slot 0 coordinates so trailing stamp stays planted without shifting
+      const prevSlotU = trail[0].uv.x;
+      const prevSlotV = trail[0].uv.y;
+
+      // Active patch slot smoothly follows cursor
       trail[0].uv.set(u, v);
       trail[0].holding = true;
       trail[0].targetOut = 1.0;
 
-      // Leave irregular torn trail stamps behind cursor movement so swept particles fly off-screen & return!
+      // As cursor moves across portrait, preserve current shape in a trailing slot (zero flicker!)
+      // and bloom a fresh random shape smoothly at the new pointer spot.
       const now = performance.now();
       const movedPx = Math.hypot(e.clientX - mouse.lastStampX, e.clientY - mouse.lastStampY);
-      if (movedPx > 26 && now - mouse.lastStampTime > 52) {
+      if (movedPx > 38 && now - mouse.lastStampTime > 95) {
         const s = trail[writeSlot];
-        s.uv.set(u, v);
-        s.out = Math.max(s.out, 0.85);
+        s.uv.set(prevSlotU, prevSlotV);
+        s.out = Math.max(trail[0].out, 0.55);
         s.targetOut = 0.0;
-        s.seed = (s.seed + 0.29) % 1.0;
+        const carrySeed = movedPx > 82 ? trail[0].seed : nextDistinctSeed();
+        s.seed = carrySeed;
+        trailSeedUniform[writeSlot] = carrySeed;
         s.holding = false;
         writeSlot = 1 + (writeSlot % (MAX_STAMPS - 1));
+
+        // On larger sweeps, let slot 0 smoothly bloom a brand-new random silhouette
+        if (movedPx > 82) {
+          const freshActiveSeed = nextDistinctSeed();
+          trail[0].seed = freshActiveSeed;
+          trailSeedUniform[0] = freshActiveSeed;
+          trail[0].out = 0.0;
+        }
+
         mouse.lastStampX = e.clientX;
         mouse.lastStampY = e.clientY;
         mouse.lastStampTime = now;
@@ -1480,6 +1558,8 @@ export default function PhotogrammetryHero({ theme = 'light', onTransitionComple
     const animate = (now) => {
       if (isDisposed) return;
       animFrameId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) * 0.001));
+      lastFrameTime = now;
       if (!isInView) return;
 
       const isTransitionSettled =
@@ -1489,7 +1569,9 @@ export default function PhotogrammetryHero({ theme = 'light', onTransitionComple
         stateRef.current.camOrbitBurstStart === null;
       transitionDoneRef.current = isTransitionSettled;
 
-      // Update trail ejection/return envelopes (snappy launch outward -> silky return to exact home)
+      // Frame-rate–independent exponential smoothing for silky opening & return
+      const openAlpha = 1 - Math.exp(-5.4 * dt);
+      const closeAlpha = 1 - Math.exp(-2.8 * dt);
       let anyActive = 0;
       if (!isTransitionSettled || prefersReduced) {
         for (let i = 0; i < MAX_STAMPS; i++) {
@@ -1502,10 +1584,10 @@ export default function PhotogrammetryHero({ theme = 'light', onTransitionComple
         for (let i = 0; i < MAX_STAMPS; i++) {
           const s = trail[i];
           if (i === 0 && s.holding) {
-            s.out += (1.0 - s.out) * 0.18;
+            s.out += (1.0 - s.out) * openAlpha;
           } else {
-            s.out *= 0.935;
-            if (s.out < 0.004) s.out = 0;
+            s.out += (0.0 - s.out) * closeAlpha;
+            if (s.out < 0.003) s.out = 0;
           }
           trailOutUniform[i] = s.out;
           if (s.out > anyActive) anyActive = s.out;
@@ -1515,7 +1597,7 @@ export default function PhotogrammetryHero({ theme = 'light', onTransitionComple
       let rippleT = 0;
       let rippleActive = 0;
       if (ripple.startTime !== null) {
-        const rt = (now - ripple.startTime) / 1250;
+        const rt = (now - ripple.startTime) / 1450;
         if (rt >= 1) {
           ripple.startTime = null;
         } else {
@@ -1606,8 +1688,9 @@ export default function PhotogrammetryHero({ theme = 'light', onTransitionComple
           }
         }
 
-        mouse.x += (mouse.targetX - mouse.x) * 0.05;
-        mouse.y += (mouse.targetY - mouse.y) * 0.05;
+        const mouseLerp = 1 - Math.exp(-3.4 * dt);
+        mouse.x += (mouse.targetX - mouse.x) * mouseLerp;
+        mouse.y += (mouse.targetY - mouse.y) * mouseLerp;
 
         const targetCamX = activeCfg.startCamX * rem + swapArcX + mouse.x * (0.35 + 0.65 * camEase);
         const targetCamY = activeCfg.startCamY * rem + swapArcY + mouse.y * (0.35 + 0.65 * camEase);

@@ -83,8 +83,8 @@ const StaircaseThemeTransition = forwardRef(function StaircaseThemeTransition(
 
         gsap.to(animState, {
           progress: 1,
-          duration: 0.82,
-          ease: 'power3.inOut',
+          duration: 0.9,
+          ease: 'power2.inOut',
           onUpdate: () => {
             if (overlay) {
               overlay.style.clipPath = buildStaircasePolygon(animState.progress);

@@ -184,9 +184,9 @@ export default function ScrollStroke({ lenis }) {
   const { scrollYProgress } = useScroll();
 
   const smoothProgress = useSpring(scrollYProgress, {
-    stiffness: 260,
-    damping: 38,
-    mass: 0.15,
+    stiffness: 180,
+    damping: 32,
+    mass: 0.2,
     restDelta: 0.0005,
   });
 

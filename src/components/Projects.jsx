@@ -1,152 +1,467 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { motion, AnimatePresence, LayoutGroup, useReducedMotion } from 'framer-motion';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import {
-  ArrowRight,
-  ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  ExternalLink,
-  Github,
-} from 'lucide-react';
 import { portfolio } from '../data/portfolio.js';
 import CaseStudyView from './CaseStudyView.jsx';
 
-gsap.registerPlugin(ScrollTrigger);
-
-const EXPLORER_FILTERS = ['All', 'AI/ML', 'Full Stack', 'Backend & Systems', 'Experimental'];
-const EDITORIAL_EASE = [0.22, 1, 0.36, 1];
-
 /**
- * Classifies each project into the editorial explorer categories without
- * altering existing project objects in portfolio.js.
+ * Stepped ascending staircase layout (inspired by Video 1):
+ * Modular relative slot index `rel` drives both horizontal position and clipped height.
+ * Card `-5` is tiny on the far left; card `0` is the tallest hero on the right;
+ * card `+1` peeks smoothly in from the right edge.
  */
-function matchesExplorerFilter(project, filter) {
-  if (filter === 'All') return true;
+const DESKTOP_STOPS = [
+  { rel: -6, xVw: -9,  wVw: 4,  hFrac: 0.09, op: 0.0 },
+  { rel: -5, xVw: 0,   wVw: 5,  hFrac: 0.16, op: 0.85 },
+  { rel: -4, xVw: 5,   wVw: 7,  hFrac: 0.25, op: 0.94 },
+  { rel: -3, xVw: 12,  wVw: 10, hFrac: 0.36, op: 1.0 },
+  { rel: -2, xVw: 22,  wVw: 13, hFrac: 0.49, op: 1.0 },
+  { rel: -1, xVw: 35,  wVw: 18, hFrac: 0.65, op: 1.0 },
+  { rel: 0,  xVw: 53,  wVw: 32, hFrac: 0.98, op: 1.0 },
+  { rel: 1,  xVw: 85,  wVw: 24, hFrac: 0.86, op: 0.92 },
+  { rel: 2,  xVw: 109, wVw: 18, hFrac: 0.72, op: 0.0 },
+];
 
-  const haystack = `${project.id} ${project.category} ${project.tagline} ${(project.tech || []).join(' ')}`;
+const MOBILE_STOPS = [
+  { rel: -3, xVw: -22, wVw: 12, hFrac: 0.18, op: 0.0 },
+  { rel: -2, xVw: 0,   wVw: 10, hFrac: 0.26, op: 0.92 },
+  { rel: -1, xVw: 10,  wVw: 20, hFrac: 0.48, op: 1.0 },
+  { rel: 0,  xVw: 30,  wVw: 56, hFrac: 0.98, op: 1.0 },
+  { rel: 1,  xVw: 86,  wVw: 28, hFrac: 0.78, op: 0.9 },
+  { rel: 2,  xVw: 114, wVw: 22, hFrac: 0.62, op: 0.0 },
+];
 
-  if (filter === 'AI/ML') {
-    return /shadow-db|ai-image|caught-in-4k|fake-review|screen-addiction|smart-attendance|rei-ai|AI|ML|Deep Learning|NLP|LLM|PyTorch|LightGBM|ML Kit/i.test(
-      haystack
-    );
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function sampleStops(rel, stops) {
+  if (rel <= stops[0].rel) return stops[0];
+  const last = stops[stops.length - 1];
+  if (rel >= last.rel) return last;
+
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i];
+    const b = stops[i + 1];
+    if (rel >= a.rel && rel <= b.rel) {
+      const t = (rel - a.rel) / (b.rel - a.rel);
+      return {
+        xVw: lerp(a.xVw, b.xVw, t),
+        wVw: lerp(a.wVw, b.wVw, t),
+        hFrac: lerp(a.hFrac, b.hFrac, t),
+        op: lerp(a.op, b.op, t),
+      };
+    }
   }
-
-  if (filter === 'Full Stack') {
-    return /shadow-db|counselling-app|rageware-os|savoria|smart-attendance|Full Stack|Web|HTML|React|Flutter|Psychology/i.test(
-      haystack
-    );
-  }
-
-  if (filter === 'Backend & Systems') {
-    return /shadow-db|fake-review|smart-hostel|rei-ai|Database|System|Enterprise|FastAPI|Flask|Java|MySQL|JDBC|SQLite/i.test(
-      haystack
-    );
-  }
-
-  if (filter === 'Experimental') {
-    return /caught-in-4k|rageware-os|nobrowse|naas|Experimental|Parody|Retro|Web OS|Satirical|Chaos/i.test(
-      haystack
-    );
-  }
-
-  return true;
+  return last;
 }
 
 /**
- * Editorial Interactive Project Explorer
- * Two-column desktop layout (numbered index left + live visual preview & specs right),
- * compact tablet layout, and stacked mobile list + preview layout.
- * Opens a full-screen editorial Case Study presentation on selection.
+ * Generates the elastic pincushion/curved SVG clip path used when expanding/collapsing
+ * a clicked CD-cover project card (inspired by Video 2).
+ */
+function buildBowClipPath(bow) {
+  const b = clamp(bow, 0, 0.14);
+  const s = b * 0.22; // subtle left/right inward pinch
+  const t = b * 0.96; // pronounced top/bottom curved bow
+  return `M ${s.toFixed(4)} ${(s * 0.35).toFixed(4)} Q 0.5 ${t.toFixed(4)} ${(1 - s).toFixed(4)} ${(s * 0.35).toFixed(4)} Q ${(1 - s * 0.22).toFixed(4)} 0.5 ${(1 - s).toFixed(4)} ${(1 - s * 0.35).toFixed(4)} Q 0.5 ${(1 - t).toFixed(4)} ${s.toFixed(4)} ${(1 - s * 0.35).toFixed(4)} Q ${(s * 0.22).toFixed(4)} 0.5 ${s.toFixed(4)} ${(s * 0.35).toFixed(4)} Z`;
+}
+
+/**
+ * Split text component for Video 3's staggered wave-masked title reveal.
+ */
+function MaskedTitle({ text }) {
+  const chars = useMemo(() => text.split(''), [text]);
+  return (
+    <span className="cd-wipe-title-row" aria-label={text}>
+      {chars.map((ch, idx) => (
+        <span key={`${idx}-${ch}`} className="cd-wipe-char-mask" aria-hidden="true">
+          <motion.span
+            className={`cd-wipe-char${ch === ' ' ? ' is-space' : ''}`}
+            initial={{ y: '115%', opacity: 0 }}
+            animate={{ y: '0%', opacity: 1 }}
+            exit={{ y: '-115%', opacity: 0 }}
+            transition={{
+              duration: 0.48,
+              delay: idx * 0.018 + Math.sin(idx * 0.9) * 0.02 + 0.02,
+              ease: [0.22, 1, 0.36, 1],
+            }}
+          >
+            {ch === ' ' ? '\u00A0' : ch}
+          </motion.span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * CD-Cover Stepped Projects Showcase
+ * - Video 1: Bottom-aligned ascending staircase of picture-only cards with sideways
+ *            bottom-to-top titles inside the left edge (like a CD cover spine).
+ * - Video 2: Clicking any card parts neighboring cards apart and expands the card
+ *            to fullscreen with an elastic curved-edge bow warp (and reverses on close).
+ * - Video 3: Vertical scroll drives a silky 60fps horizontal curtain-wipe transition
+ *            between projects + staggered masked title reveal (no laggy horizontal
+ *            scroll track, no arrows).
  */
 export default function Projects({ lenis }) {
   const projectsList = portfolio.projects;
+  const total = projectsList.length;
   const shouldReduceMotion = useReducedMotion();
+
   const sectionRef = useRef(null);
-  const headingMaskRef = useRef(null);
-  const subtitleRef = useRef(null);
-  const explorerShellRef = useRef(null);
-  const navListRef = useRef(null);
+  const stageRef = useRef(null);
+  const cardRefs = useRef([]);
+  const titleRefs = useRef([]);
+  const wipeImgRefs = useRef([]);
+  const wipeInnerRefs = useRef([]);
+  const portalBoxRef = useRef(null);
+  const portalImgRef = useRef(null);
+  const bowPathRef = useRef(null);
+  const progressBarRef = useRef(null);
+  const indexNumRef = useRef(null);
+
+  // Smooth scroll animation refs (zero React re-renders per scroll frame!)
+  const smoothPosRef = useRef(0);
+  const targetPosRef = useRef(0);
+  const activeIdxRef = useRef(0);
+  const isExpandingRef = useRef(false);
+  const spreadRef = useRef({ active: false, clickedIdx: -1, amount: 0 });
+  const portalAnimRef = useRef(null);
+  const lastRectRef = useRef(null);
   const pushedHistoryRef = useRef(false);
   const savedScrollYRef = useRef(null);
 
-  const [activeFilter, setActiveFilter] = useState('All');
-  const [selectedId, setSelectedId] = useState(() => projectsList[0]?.id || null);
+  const [activeIdx, setActiveIdx] = useState(0);
   const [caseStudyId, setCaseStudyId] = useState(null);
-
-  const filterCounts = useMemo(() => {
-    const counts = {};
-    EXPLORER_FILTERS.forEach((filter) => {
-      counts[filter] = projectsList.filter((p) => matchesExplorerFilter(p, filter)).length;
-    });
-    return counts;
-  }, [projectsList]);
-
-  const filteredProjects = useMemo(
-    () => projectsList.filter((p) => matchesExplorerFilter(p, activeFilter)),
-    [projectsList, activeFilter]
+  const [portalProject, setPortalProject] = useState(null);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
   );
 
-  // Keep an active project selected inside the current filter slice
-  const activeIndex = useMemo(() => {
-    if (!filteredProjects.length) return -1;
-    const idx = filteredProjects.findIndex((p) => p.id === selectedId);
-    return idx >= 0 ? idx : 0;
-  }, [filteredProjects, selectedId]);
-
-  const activeProject = activeIndex >= 0 ? filteredProjects[activeIndex] : null;
+  // Responsive breakpoint tracking
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const caseStudyIndex = useMemo(() => {
     if (!caseStudyId) return -1;
-    return filteredProjects.findIndex((p) => p.id === caseStudyId);
-  }, [caseStudyId, filteredProjects]);
+    return projectsList.findIndex((p) => p.id === caseStudyId);
+  }, [caseStudyId, projectsList]);
 
-  const caseStudyProject = caseStudyIndex >= 0 ? filteredProjects[caseStudyIndex] : null;
+  const caseStudyProject = caseStudyIndex >= 0 ? projectsList[caseStudyIndex] : null;
   const prevCaseStudyProject =
-    caseStudyIndex >= 0 && filteredProjects.length > 1
-      ? filteredProjects[(caseStudyIndex - 1 + filteredProjects.length) % filteredProjects.length]
+    caseStudyIndex >= 0 && total > 1
+      ? projectsList[(caseStudyIndex - 1 + total) % total]
       : null;
   const nextCaseStudyProject =
-    caseStudyIndex >= 0 && filteredProjects.length > 1
-      ? filteredProjects[(caseStudyIndex + 1) % filteredProjects.length]
-      : null;
+    caseStudyIndex >= 0 && total > 1 ? projectsList[(caseStudyIndex + 1) % total] : null;
 
-  const restoreScrollPosition = useCallback(() => {
-    if (savedScrollYRef.current == null || typeof window === 'undefined') return;
-    const targetY = savedScrollYRef.current;
-    savedScrollYRef.current = null;
-    requestAnimationFrame(() => {
-      if (Math.abs(window.scrollY - targetY) > 2) {
-        window.scrollTo({ top: targetY, behavior: 'auto' });
+  /**
+   * Computes the exact visible bounding rectangle of a card (respecting its top clip).
+   */
+  const getVisibleCardRect = useCallback(
+    (idx) => {
+      const el = cardRefs.current[idx];
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      const stage = stageRef.current;
+      const stageH = stage ? stage.clientHeight : window.innerHeight;
+      const maxH = isMobile ? Math.min(stageH * 0.56, 400) : Math.min(stageH * 0.68, 560);
+
+      // Compute current clipped height directly from staircase formula
+      let rel = idx - smoothPosRef.current;
+      while (rel > total / 2) rel -= total;
+      while (rel < -total / 2) rel += total;
+      const stops = isMobile ? MOBILE_STOPS : DESKTOP_STOPS;
+      const sample = sampleStops(rel, stops);
+      const visH = maxH * sample.hFrac;
+      const top = r.bottom - visH;
+      return {
+        left: r.left,
+        top: Math.max(0, top),
+        width: r.width,
+        height: Math.max(40, visH),
+      };
+    },
+    [isMobile, total]
+  );
+
+  // Unified 60fps rAF loop driving BOTH the stepped CD-cover staircase AND Video 3 curtain wipe
+  useEffect(() => {
+    let rafId = null;
+    let lastTime = performance.now();
+    const stops = isMobile ? MOBILE_STOPS : DESKTOP_STOPS;
+
+    const updateFrame = (now) => {
+      rafId = requestAnimationFrame(updateFrame);
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
+      lastTime = now;
+
+      const section = sectionRef.current;
+      const stage = stageRef.current;
+      if (!section || !stage) return;
+
+      const sRect = section.getBoundingClientRect();
+      const scrollable = Math.max(1, section.offsetHeight - stage.offsetHeight);
+      const rawScroll = clamp(-sRect.top / scrollable, 0, 1);
+      targetPosRef.current = rawScroll * Math.max(0, total - 1);
+
+      // Silky frame-rate–independent smoothing (no jerking on wheel/Lenis ticks!)
+      if (shouldReduceMotion) {
+        smoothPosRef.current = targetPosRef.current;
+      } else {
+        const k = 1 - Math.exp(-8.8 * dt);
+        smoothPosRef.current += (targetPosRef.current - smoothPosRef.current) * k;
       }
-    });
-  }, []);
 
-  const openCaseStudy = useCallback((id) => {
-    if (!id) return;
-    if (typeof window !== 'undefined' && savedScrollYRef.current == null) {
-      savedScrollYRef.current = window.scrollY;
-    }
-    setSelectedId(id);
-    setCaseStudyId(id);
+      const pos = smoothPosRef.current;
+      const rounded = clamp(Math.round(pos), 0, total - 1);
+      if (rounded !== activeIdxRef.current) {
+        activeIdxRef.current = rounded;
+        setActiveIdx(rounded);
+      }
 
-    if (typeof window !== 'undefined' && window.history?.pushState) {
-      try {
-        if (!pushedHistoryRef.current) {
-          window.history.pushState({ caseStudyId: id }, '', `#case-study-${id}`);
-          pushedHistoryRef.current = true;
-        } else {
-          window.history.replaceState({ caseStudyId: id }, '', `#case-study-${id}`);
+      // Live index readout & subtle progress hairline (zero re-render)
+      if (indexNumRef.current) {
+        indexNumRef.current.textContent = String(rounded + 1).padStart(2, '0');
+      }
+      if (progressBarRef.current) {
+        progressBarRef.current.style.transform = `scaleX(${clamp(pos / Math.max(1, total - 1), 0, 1)})`;
+      }
+
+      const vw = stage.clientWidth || window.innerWidth;
+      const vh = stage.clientHeight || window.innerHeight;
+      const maxH = isMobile ? Math.min(vh * 0.56, 400) : Math.min(vh * 0.68, 560);
+
+      // Parting spread state when a card is clicked (Video 2!)
+      const sp = spreadRef.current;
+      const spreadPx = sp.amount * (isMobile ? vw * 0.34 : vw * 0.30);
+
+      // 1. Update every CD-cover staircase card (GPU transform + clip-path only!)
+      for (let i = 0; i < total; i++) {
+        const card = cardRefs.current[i];
+        if (!card) continue;
+
+        let rel = i - pos;
+        while (rel > total / 2) rel -= total;
+        while (rel < -total / 2) rel += total;
+
+        const visible = rel > (isMobile ? -2.8 : -5.8) && rel < 1.95;
+        if (!visible) {
+          card.style.visibility = 'hidden';
+          card.style.pointerEvents = 'none';
+          continue;
         }
-      } catch {
-        // Ignore history restrictions in sandboxed environments
-      }
-    }
-  }, []);
 
+        const sample = sampleStops(rel, stops);
+        const xPx = (sample.xVw / 100) * vw;
+        const wPx = (sample.wVw / 100) * vw;
+        const visH = maxH * sample.hFrac;
+        const topClip = Math.max(0, maxH - visH);
+
+        // Neighbor parting offset during Video 2 expand/collapse
+        let partX = 0;
+        let partOp = sample.op;
+        if (sp.amount > 0.001 && sp.clickedIdx >= 0) {
+          if (i === sp.clickedIdx) {
+            partOp = sp.amount > 0.06 ? 0 : sample.op;
+          } else {
+            let clickRel = i - sp.clickedIdx;
+            while (clickRel > total / 2) clickRel -= total;
+            while (clickRel < -total / 2) clickRel += total;
+            const dir = clickRel < 0 ? -1 : 1;
+            partX = dir * spreadPx * (0.85 + Math.min(0.45, Math.abs(clickRel) * 0.14));
+            partOp *= 1 - sp.amount * 0.45;
+          }
+        }
+
+        card.style.visibility = 'visible';
+        card.style.pointerEvents = sp.amount > 0.05 ? 'none' : 'auto';
+        card.style.width = `${wPx.toFixed(2)}px`;
+        card.style.height = `${maxH.toFixed(2)}px`;
+        card.style.transform = `translate3d(${(xPx + partX).toFixed(2)}px, 0, 0)`;
+        card.style.clipPath = `inset(${topClip.toFixed(2)}px 0px 0px 0px)`;
+        card.style.opacity = `${clamp(partOp, 0, 1).toFixed(3)}`;
+        card.style.zIndex = `${Math.round(10 + sample.hFrac * 40)}`;
+
+        // Keep vertical CD-cover spine title legible only when card is tall enough
+        const titleEl = titleRefs.current[i];
+        if (titleEl) {
+          const titleAlpha = smoothstep(0.32, 0.54, sample.hFrac);
+          titleEl.style.opacity = titleAlpha.toFixed(3);
+          titleEl.style.maxHeight = `${Math.max(40, visH - 36).toFixed(1)}px`;
+        }
+      }
+
+      // 2. Update Video 3 full-bleed horizontal curtain-wipe background layers
+      const baseIdx = clamp(Math.floor(pos), 0, total - 1);
+      const nextIdx = Math.min(total - 1, baseIdx + 1);
+      const frac = pos - baseIdx;
+      // Crisp lingering hold before silky horizontal split-curtain wipe
+      const wipe = smoothstep(0.08, 0.92, frac);
+
+      for (let i = 0; i < total; i++) {
+        const layer = wipeImgRefs.current[i];
+        const inner = wipeInnerRefs.current[i];
+        if (!layer) continue;
+
+        if (i === baseIdx && baseIdx !== nextIdx) {
+          layer.style.visibility = 'visible';
+          layer.style.zIndex = '1';
+          layer.style.clipPath = `inset(0% ${(wipe * 100).toFixed(2)}% 0% 0%)`;
+          if (inner) {
+            inner.style.transform = `translate3d(${(-wipe * 6).toFixed(2)}%, 0, 0) scale(${(1.03 + wipe * 0.03).toFixed(4)})`;
+          }
+        } else if (i === nextIdx && baseIdx !== nextIdx) {
+          layer.style.visibility = 'visible';
+          layer.style.zIndex = '2';
+          layer.style.clipPath = `inset(0% 0% 0% ${((1 - wipe) * 100).toFixed(2)}%)`;
+          if (inner) {
+            inner.style.transform = `translate3d(${((1 - wipe) * 6).toFixed(2)}%, 0, 0) scale(${(1.06 - wipe * 0.03).toFixed(4)})`;
+          }
+        } else if (i === baseIdx) {
+          layer.style.visibility = 'visible';
+          layer.style.zIndex = '1';
+          layer.style.clipPath = 'inset(0% 0% 0% 0%)';
+          if (inner) {
+            inner.style.transform = 'translate3d(0%, 0, 0) scale(1.03)';
+          }
+        } else {
+          layer.style.visibility = 'hidden';
+        }
+      }
+    };
+
+    rafId = requestAnimationFrame(updateFrame);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [isMobile, shouldReduceMotion, total]);
+
+  /**
+   * Opens a clicked project with Video 2's curved-edge elastic expansion transition.
+   */
+  const openProjectWithBow = useCallback(
+    (idx) => {
+      const project = projectsList[idx];
+      if (!project || isExpandingRef.current) return;
+      isExpandingRef.current = true;
+
+      if (typeof window !== 'undefined' && savedScrollYRef.current == null) {
+        savedScrollYRef.current = window.scrollY;
+      }
+
+      const startRect = getVisibleCardRect(idx) || {
+        left: window.innerWidth * 0.4,
+        top: window.innerHeight * 0.35,
+        width: window.innerWidth * 0.25,
+        height: window.innerHeight * 0.55,
+      };
+      lastRectRef.current = startRect;
+      spreadRef.current.clickedIdx = idx;
+
+      if (typeof window !== 'undefined' && window.history?.pushState) {
+        try {
+          if (!pushedHistoryRef.current) {
+            window.history.pushState({ caseStudyId: project.id }, '', `#case-study-${project.id}`);
+            pushedHistoryRef.current = true;
+          } else {
+            window.history.replaceState({ caseStudyId: project.id }, '', `#case-study-${project.id}`);
+          }
+        } catch {
+          // Ignore sandboxed history errors
+        }
+      }
+
+      if (shouldReduceMotion) {
+        setCaseStudyId(project.id);
+        isExpandingRef.current = false;
+        return;
+      }
+
+      lenis?.stop?.();
+      setPortalProject(project);
+
+      requestAnimationFrame(() => {
+        const box = portalBoxRef.current;
+        const img = portalImgRef.current;
+        const pathEl = bowPathRef.current;
+        if (!box || !pathEl) {
+          setCaseStudyId(project.id);
+          setPortalProject(null);
+          isExpandingRef.current = false;
+          return;
+        }
+
+        const endW = window.innerWidth;
+        const endH = window.innerHeight;
+        const anim = { p: 0 };
+
+        portalAnimRef.current?.kill?.();
+        portalAnimRef.current = gsap.to(anim, {
+          p: 1,
+          duration: 0.78,
+          ease: 'power4.inOut',
+          onUpdate: () => {
+            const p = anim.p;
+            const bow = Math.sin(p * Math.PI) * 0.095;
+            spreadRef.current.amount = clamp(p * 1.15, 0, 1);
+
+            const l = lerp(startRect.left, 0, p);
+            const t = lerp(startRect.top, 0, p);
+            const w = lerp(startRect.width, endW, p);
+            const h = lerp(startRect.height, endH, p);
+
+            box.style.left = `${l.toFixed(2)}px`;
+            box.style.top = `${t.toFixed(2)}px`;
+            box.style.width = `${w.toFixed(2)}px`;
+            box.style.height = `${h.toFixed(2)}px`;
+            box.style.opacity = '1';
+            pathEl.setAttribute('d', buildBowClipPath(bow));
+
+            // Subtle elastic chromatic aura echoing Video 2 mid-transition
+            const blurGlow = Math.sin(p * Math.PI);
+            box.style.filter =
+              blurGlow > 0.08
+                ? `drop-shadow(${(-blurGlow * 4).toFixed(1)}px 0 0 rgba(255,60,90,${(blurGlow * 0.35).toFixed(2)})) drop-shadow(${(blurGlow * 4).toFixed(1)}px 0 0 rgba(0,220,255,${(blurGlow * 0.35).toFixed(2)}))`
+                : 'none';
+
+            if (img) {
+              img.style.transform = `scale(${lerp(1.14, 1.0, p).toFixed(4)})`;
+            }
+          },
+          onComplete: () => {
+            if (box) box.style.filter = 'none';
+            if (pathEl) pathEl.setAttribute('d', buildBowClipPath(0));
+            setCaseStudyId(project.id);
+            isExpandingRef.current = false;
+          },
+        });
+      });
+    },
+    [getVisibleCardRect, lenis, projectsList, shouldReduceMotion]
+  );
+
+  /**
+   * Closes the active Case Study by reversing the Video 2 curved-edge collapse back into the card.
+   */
   const closeCaseStudy = useCallback(() => {
+    const closingIdx = caseStudyIndex >= 0 ? caseStudyIndex : spreadRef.current.clickedIdx;
+    const project = closingIdx >= 0 ? projectsList[closingIdx] : portalProject;
     setCaseStudyId(null);
 
     if (typeof window !== 'undefined' && pushedHistoryRef.current) {
@@ -154,526 +469,281 @@ export default function Projects({ lenis }) {
       try {
         window.history.back();
       } catch {
-        // Ignore history restrictions
+        // Ignore
       }
     }
-    restoreScrollPosition();
-  }, [restoreScrollPosition]);
 
-  const handleFilterChange = useCallback(
-    (filter) => {
-      setActiveFilter(filter);
-      if (caseStudyId) {
-        closeCaseStudy();
-      }
-      const nextSlice = projectsList.filter((p) => matchesExplorerFilter(p, filter));
-      if (nextSlice.length > 0 && !nextSlice.some((p) => p.id === selectedId)) {
-        setSelectedId(nextSlice[0].id);
-      }
-    },
-    [projectsList, selectedId, caseStudyId, closeCaseStudy]
-  );
+    if (shouldReduceMotion || !project) {
+      spreadRef.current.amount = 0;
+      spreadRef.current.clickedIdx = -1;
+      setPortalProject(null);
+      lenis?.start?.();
+      return;
+    }
 
-  const handleSelectProject = useCallback((id) => {
-    setSelectedId(id);
-  }, []);
+    isExpandingRef.current = true;
+    setPortalProject(project);
+    spreadRef.current.clickedIdx = closingIdx;
+    const targetRect =
+      (closingIdx >= 0 ? getVisibleCardRect(closingIdx) : null) ||
+      lastRectRef.current || {
+        left: window.innerWidth * 0.4,
+        top: window.innerHeight * 0.35,
+        width: window.innerWidth * 0.25,
+        height: window.innerHeight * 0.55,
+      };
+
+    requestAnimationFrame(() => {
+      const box = portalBoxRef.current;
+      const img = portalImgRef.current;
+      const pathEl = bowPathRef.current;
+      if (!box || !pathEl) {
+        spreadRef.current.amount = 0;
+        spreadRef.current.clickedIdx = -1;
+        setPortalProject(null);
+        isExpandingRef.current = false;
+        lenis?.start?.();
+        return;
+      }
+
+      const startW = window.innerWidth;
+      const startH = window.innerHeight;
+      const anim = { p: 1 };
+
+      portalAnimRef.current?.kill?.();
+      portalAnimRef.current = gsap.to(anim, {
+        p: 0,
+        duration: 0.68,
+        ease: 'power4.inOut',
+        onUpdate: () => {
+          const p = anim.p;
+          const bow = Math.sin(p * Math.PI) * 0.095;
+          spreadRef.current.amount = clamp(p * 1.15, 0, 1);
+
+          const l = lerp(targetRect.left, 0, p);
+          const t = lerp(targetRect.top, 0, p);
+          const w = lerp(targetRect.width, startW, p);
+          const h = lerp(targetRect.height, startH, p);
+
+          box.style.left = `${l.toFixed(2)}px`;
+          box.style.top = `${t.toFixed(2)}px`;
+          box.style.width = `${w.toFixed(2)}px`;
+          box.style.height = `${h.toFixed(2)}px`;
+          box.style.opacity = `${clamp(p * 4.5, 0, 1).toFixed(3)}`;
+          pathEl.setAttribute('d', buildBowClipPath(bow));
+
+          const blurGlow = Math.sin(p * Math.PI);
+          box.style.filter =
+            blurGlow > 0.08
+              ? `drop-shadow(${(-blurGlow * 4).toFixed(1)}px 0 0 rgba(255,60,90,${(blurGlow * 0.35).toFixed(2)})) drop-shadow(${(blurGlow * 4).toFixed(1)}px 0 0 rgba(0,220,255,${(blurGlow * 0.35).toFixed(2)}))`
+              : 'none';
+
+          if (img) {
+            img.style.transform = `scale(${lerp(1.14, 1.0, p).toFixed(4)})`;
+          }
+        },
+        onComplete: () => {
+          spreadRef.current.amount = 0;
+          spreadRef.current.clickedIdx = -1;
+          setPortalProject(null);
+          isExpandingRef.current = false;
+          lenis?.start?.();
+        },
+      });
+    });
+  }, [caseStudyIndex, getVisibleCardRect, lenis, portalProject, projectsList, shouldReduceMotion]);
 
   const handleStepProject = useCallback(
     (direction) => {
-      if (!filteredProjects.length) return;
-      const baseIndex =
-        caseStudyId && caseStudyIndex >= 0
-          ? caseStudyIndex
-          : activeIndex >= 0
-          ? activeIndex
-          : 0;
-      const nextIndex =
-        (baseIndex + direction + filteredProjects.length) % filteredProjects.length;
-      const nextProject = filteredProjects[nextIndex];
-      setSelectedId(nextProject.id);
-
-      if (caseStudyId) {
-        setCaseStudyId(nextProject.id);
-        if (typeof window !== 'undefined' && pushedHistoryRef.current) {
-          try {
-            window.history.replaceState(
-              { caseStudyId: nextProject.id },
-              '',
-              `#case-study-${nextProject.id}`
-            );
-          } catch {
-            // Ignore
-          }
+      if (!total || !caseStudyId) return;
+      const baseIndex = caseStudyIndex >= 0 ? caseStudyIndex : activeIdx;
+      const nextIndex = (baseIndex + direction + total) % total;
+      const nextProject = projectsList[nextIndex];
+      setCaseStudyId(nextProject.id);
+      setPortalProject(nextProject);
+      if (typeof window !== 'undefined' && pushedHistoryRef.current) {
+        try {
+          window.history.replaceState(
+            { caseStudyId: nextProject.id },
+            '',
+            `#case-study-${nextProject.id}`
+          );
+        } catch {
+          // Ignore
         }
       }
     },
-    [filteredProjects, activeIndex, caseStudyId, caseStudyIndex]
+    [activeIdx, caseStudyId, caseStudyIndex, projectsList, total]
   );
 
-  // Sync browser Back / Forward buttons cleanly with Case Study open state
+  // Sync browser Back / Forward with case study modal
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-
     const onPopState = (e) => {
       const stateId = e.state?.caseStudyId;
       if (stateId && projectsList.some((p) => p.id === stateId)) {
-        if (savedScrollYRef.current == null) {
-          savedScrollYRef.current = window.scrollY;
-        }
         pushedHistoryRef.current = true;
-        setSelectedId(stateId);
         setCaseStudyId(stateId);
       } else {
         pushedHistoryRef.current = false;
         setCaseStudyId(null);
-        restoreScrollPosition();
+        spreadRef.current.amount = 0;
+        spreadRef.current.clickedIdx = -1;
+        setPortalProject(null);
+        lenis?.start?.();
       }
     };
-
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [projectsList, restoreScrollPosition]);
+  }, [lenis, projectsList]);
 
-  // GSAP masked heading reveal + staggered index items + explorer entrance (one-shot, no loops)
+  // Cleanup any running GSAP portal animation on unmount
   useEffect(() => {
-    const prefersReduced =
-      shouldReduceMotion ||
-      (typeof window !== 'undefined' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    return () => {
+      portalAnimRef.current?.kill?.();
+    };
+  }, []);
 
-    if (prefersReduced || !sectionRef.current) return undefined;
-
-    const ctx = gsap.context(() => {
-      const headingWords = sectionRef.current.querySelectorAll('.explorer-heading-word');
-      if (headingWords.length > 0) {
-        gsap.fromTo(
-          headingWords,
-          { yPercent: 112, opacity: 0 },
-          {
-            yPercent: 0,
-            opacity: 1,
-            duration: 0.85,
-            stagger: 0.09,
-            ease: 'power4.out',
-            clearProps: 'transform,opacity',
-            scrollTrigger: {
-              trigger: sectionRef.current,
-              start: 'top 84%',
-              once: true,
-            },
-          }
-        );
-      }
-
-      if (subtitleRef.current) {
-        gsap.fromTo(
-          subtitleRef.current,
-          { y: 16, opacity: 0 },
-          {
-            y: 0,
-            opacity: 1,
-            duration: 0.7,
-            delay: 0.14,
-            ease: 'power3.out',
-            clearProps: 'transform,opacity',
-            scrollTrigger: {
-              trigger: sectionRef.current,
-              start: 'top 84%',
-              once: true,
-            },
-          }
-        );
-      }
-
-      const filterBtns = sectionRef.current.querySelectorAll('.explorer-filter-btn');
-      if (filterBtns.length > 0) {
-        gsap.fromTo(
-          filterBtns,
-          { y: 12, opacity: 0 },
-          {
-            y: 0,
-            opacity: 1,
-            duration: 0.5,
-            stagger: 0.04,
-            ease: 'power3.out',
-            clearProps: 'transform,opacity',
-            scrollTrigger: {
-              trigger: sectionRef.current,
-              start: 'top 84%',
-              once: true,
-            },
-          }
-        );
-      }
-
-      if (navListRef.current) {
-        const items = navListRef.current.querySelectorAll('.explorer-nav-item-wrap');
-        if (items.length > 0) {
-          gsap.fromTo(
-            items,
-            { y: 18, opacity: 0 },
-            {
-              y: 0,
-              opacity: 1,
-              duration: 0.55,
-              stagger: 0.045,
-              ease: 'power3.out',
-              clearProps: 'transform,opacity',
-              scrollTrigger: {
-                trigger: navListRef.current,
-                start: 'top 88%',
-                once: true,
-              },
-            }
-          );
-        }
-      }
-
-      const previewCol = sectionRef.current.querySelector('.explorer-preview-column');
-      if (previewCol) {
-        gsap.fromTo(
-          previewCol,
-          { y: 20, opacity: 0 },
-          {
-            y: 0,
-            opacity: 1,
-            duration: 0.7,
-            ease: 'power3.out',
-            clearProps: 'transform,opacity',
-            scrollTrigger: {
-              trigger: previewCol,
-              start: 'top 88%',
-              once: true,
-            },
-          }
-        );
-      }
-    }, sectionRef);
-
-    return () => ctx.revert();
-  }, [shouldReduceMotion]);
-
-  const handleNavKeyDown = useCallback(
-    (e, idx) => {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        const nextIdx = (idx + 1) % filteredProjects.length;
-        setSelectedId(filteredProjects[nextIdx].id);
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        const prevIdx = (idx - 1 + filteredProjects.length) % filteredProjects.length;
-        setSelectedId(filteredProjects[prevIdx].id);
-      }
-    },
-    [filteredProjects]
-  );
-
-  const liveLink = activeProject?.links?.find((l) => l.type === 'external');
-  const sourceLink = activeProject?.links?.find((l) => l.type === 'github');
-  const downloadLink = activeProject?.links?.find((l) => l.type === 'download');
+  const currentProject = projectsList[activeIdx] || projectsList[0];
+  const scrollHeightVh = isMobile ? 100 + (total - 1) * 32 : 100 + (total - 1) * 40;
 
   return (
     <section
       ref={sectionRef}
       id="projects"
-      className="section projects project-explorer-section"
-      aria-label="Selected Works Project Explorer"
+      className="cd-projects-section"
+      style={{ height: `${scrollHeightVh}vh` }}
+      aria-label="Selected Works"
     >
-      {/* Editorial Header */}
-      <div className="explorer-header">
-        <div className="explorer-header-copy">
-          <p className="eyebrow reveal-line">Project Explorer</p>
-          <div className="explorer-title-mask">
-            <h2 ref={headingMaskRef} className="explorer-heading">
-              <span className="explorer-heading-mask">
-                <span className="explorer-heading-word">Selected</span>
-              </span>{' '}
-              <span className="explorer-heading-mask">
-                <span className="explorer-heading-word">Works.</span>
-              </span>
-            </h2>
-          </div>
-          <p ref={subtitleRef} className="explorer-subtitle">
-            A collection of experiments, engineering and ideas.
-          </p>
+      <div ref={stageRef} className="cd-projects-sticky">
+        {/* Video 3 Scroll-Driven Horizontal Curtain-Wipe Backdrop (no arrows!) */}
+        <div className="cd-wipe-backdrop" aria-hidden="true">
+          {projectsList.map((project, idx) => (
+            <div
+              key={project.id}
+              ref={(el) => {
+                wipeImgRefs.current[idx] = el;
+              }}
+              className="cd-wipe-layer"
+            >
+              <img
+                ref={(el) => {
+                  wipeInnerRefs.current[idx] = el;
+                }}
+                src={project.image}
+                alt=""
+                className="cd-wipe-img"
+                loading={idx < 3 ? 'eager' : 'lazy'}
+                decoding="async"
+              />
+            </div>
+          ))}
+          <div className="cd-wipe-scrim" />
         </div>
 
-        {/* Category Filter Tabs */}
-        <div
-          className="explorer-filter-bar reveal-fade"
-          role="tablist"
-          aria-label="Filter projects by discipline"
-          data-lenis-prevent="true"
-        >
-          {EXPLORER_FILTERS.map((filter) => {
-            const isActive = activeFilter === filter;
-            return (
-              <button
-                key={filter}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                className={`explorer-filter-btn ${isActive ? 'is-active' : ''}`}
-                onClick={() => handleFilterChange(filter)}
-              >
-                <span>{filter}</span>
-                <span className="explorer-filter-count">{filterCounts[filter]}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Main Explorer Grid (stays mounted in place to preserve selection and scroll) */}
-      <div ref={explorerShellRef} className="explorer-shell">
-        {activeProject && (
-          <div className="explorer-grid">
-            {/* Left Column: Vertical Numbered Project Navigation */}
-            <aside className="explorer-nav-column" aria-label="Project list navigation">
-              <div className="explorer-nav-header">
-                <span className="explorer-nav-caption">
-                  Index ({String(filteredProjects.length).padStart(2, '0')})
-                </span>
-                <div className="explorer-step-controls">
-                  <button
-                    type="button"
-                    className="explorer-step-icon-btn"
-                    onClick={() => handleStepProject(-1)}
-                    aria-label="Select previous project"
-                  >
-                    <ChevronLeft size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="explorer-step-icon-btn"
-                    onClick={() => handleStepProject(1)}
-                    aria-label="Select next project"
-                  >
-                    <ChevronRight size={15} />
-                  </button>
-                </div>
-              </div>
-
-              <LayoutGroup id="explorer-index-group">
-                <motion.ul
-                  layoutScroll
-                  ref={navListRef}
-                  className="explorer-nav-list"
-                  role="listbox"
-                  aria-label="Projects"
-                  data-lenis-prevent="true"
-                >
-                  {filteredProjects.map((project, idx) => {
-                    const isSelected = project.id === activeProject.id;
-                    const numLabel = String(idx + 1).padStart(2, '0');
-                    return (
-                      <li key={project.id} className="explorer-nav-item-wrap">
-                        <button
-                          type="button"
-                          role="option"
-                          aria-selected={isSelected}
-                          className={`explorer-nav-item ${isSelected ? 'is-active' : ''}`}
-                          onClick={() => handleSelectProject(project.id)}
-                          onKeyDown={(e) => handleNavKeyDown(e, idx)}
-                        >
-                          {isSelected && (
-                            <>
-                              <motion.span
-                                layoutId="explorer-active-bg"
-                                className="explorer-active-bg"
-                                aria-hidden="true"
-                                transition={{
-                                  duration: shouldReduceMotion ? 0.01 : 0.34,
-                                  ease: EDITORIAL_EASE,
-                                }}
-                              />
-                              <motion.span
-                                layoutId="explorer-active-rail"
-                                className="explorer-active-rail"
-                                aria-hidden="true"
-                                transition={{
-                                  duration: shouldReduceMotion ? 0.01 : 0.34,
-                                  ease: EDITORIAL_EASE,
-                                }}
-                              />
-                            </>
-                          )}
-
-                          <span className="explorer-nav-num">{numLabel}</span>
-
-                          <span className="explorer-nav-text">
-                            <span className="explorer-nav-title">{project.title}</span>
-                            <span className="explorer-nav-category">{project.category}</span>
-                          </span>
-
-                          <span className="explorer-nav-indicator" aria-hidden="true">
-                            {isSelected ? (
-                              <ArrowRight size={15} />
-                            ) : (
-                              <span className="explorer-nav-dot" />
-                            )}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </motion.ul>
-              </LayoutGroup>
-            </aside>
-
-            {/* Right Column: Large Visual Preview + Below-Preview Metadata */}
-            <div className="explorer-preview-column">
+        {/* Minimal Editorial Top Header (Video 1 clean whitespace + Video 3 masked active title) */}
+        <div className="cd-stage-header">
+          <div className="cd-stage-meta-left">
+            <p className="eyebrow cd-eyebrow">Selected Works</p>
+            <div className="cd-wipe-title-viewport">
               <AnimatePresence mode="wait" initial={false}>
-                <motion.article
-                  key={activeProject.id}
-                  className="explorer-showcase-card"
-                  initial={
-                    shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 12 }
-                  }
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={
-                    shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: -8 }
-                  }
-                  transition={{
-                    duration: shouldReduceMotion ? 0.01 : 0.28,
-                    ease: EDITORIAL_EASE,
-                  }}
-                >
-                  {/* Large Visual Preview with Clipping-Mask Curtain Reveal */}
-                  <div
-                    className="explorer-visual-frame"
-                    onClick={() => openCaseStudy(activeProject.id)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openCaseStudy(activeProject.id);
-                      }
-                    }}
-                    aria-label={`Explore full case study for ${activeProject.title}`}
-                  >
-                    <motion.div
-                      className="explorer-visual-clip"
-                      initial={
-                        shouldReduceMotion
-                          ? { opacity: 1 }
-                          : { clipPath: 'inset(12% 0% 0% 0% round 16px)', opacity: 0.75 }
-                      }
-                      animate={{
-                        clipPath: 'inset(0% 0% 0% 0% round 16px)',
-                        opacity: 1,
-                      }}
-                      transition={{
-                        duration: shouldReduceMotion ? 0.01 : 0.5,
-                        ease: EDITORIAL_EASE,
-                      }}
-                    >
-                      <motion.img
-                        src={activeProject.image}
-                        alt={`${activeProject.title} preview`}
-                        className="explorer-visual-img"
-                        loading="eager"
-                        initial={shouldReduceMotion ? { scale: 1 } : { scale: 1.05 }}
-                        animate={{ scale: 1 }}
-                        transition={{
-                          duration: shouldReduceMotion ? 0.01 : 0.52,
-                          ease: EDITORIAL_EASE,
-                        }}
-                      />
-                    </motion.div>
-
-                    <div className="explorer-visual-overlay">
-                      <span className="explorer-visual-index">
-                        {String(activeIndex + 1).padStart(2, '0')} /{' '}
-                        {String(filteredProjects.length).padStart(2, '0')}
-                      </span>
-                      <span className="explorer-visual-hint">
-                        <span>Explore Case Study</span>
-                        <ArrowUpRight size={14} />
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Below Preview: Title, Category, Description, Stack & Explore Action */}
-                  <div className="explorer-meta-body">
-                    <div className="explorer-meta-top">
-                      <span className="explorer-category-pill">
-                        <span className="explorer-lime-dot" />
-                        <span>{activeProject.category}</span>
-                      </span>
-                      <span className="explorer-tagline-text">{activeProject.tagline}</span>
-                    </div>
-
-                    <h3 className="explorer-selected-title">{activeProject.title}</h3>
-
-                    <p className="explorer-selected-description">
-                      {activeProject.features?.[0] || activeProject.tagline}
-                    </p>
-
-                    {activeProject.tech?.length > 0 && (
-                      <div className="explorer-tech-stack" aria-label="Technology stack">
-                        {activeProject.tech.map((techName) => (
-                          <span key={techName} className="explorer-tech-tag">
-                            {techName}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="explorer-actions-row">
-                      <button
-                        type="button"
-                        className="explorer-case-study-btn"
-                        onClick={() => openCaseStudy(activeProject.id)}
-                      >
-                        <span>Explore Case Study</span>
-                        <ArrowUpRight size={16} />
-                      </button>
-
-                      <div className="explorer-external-links">
-                        {liveLink && (
-                          <a
-                            href={liveLink.href}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="explorer-secondary-link"
-                          >
-                            <ExternalLink size={14} />
-                            <span>{liveLink.label || 'Live Demo'}</span>
-                          </a>
-                        )}
-                        {sourceLink && (
-                          <a
-                            href={sourceLink.href}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="explorer-secondary-link"
-                          >
-                            <Github size={14} />
-                            <span>{sourceLink.label || 'Source'}</span>
-                          </a>
-                        )}
-                        {downloadLink && (
-                          <a
-                            href={downloadLink.href}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="explorer-secondary-link"
-                          >
-                            <Download size={14} />
-                            <span>{downloadLink.label || 'Download'}</span>
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </motion.article>
+                {currentProject && (
+                  <MaskedTitle key={currentProject.id} text={currentProject.title} />
+                )}
               </AnimatePresence>
             </div>
           </div>
-        )}
+
+          <div className="cd-stage-meta-right">
+            <span className="cd-counter">
+              <span ref={indexNumRef} className="cd-counter-current">
+                01
+              </span>
+              <span className="cd-counter-sep">/</span>
+              <span className="cd-counter-total">{String(total).padStart(2, '0')}</span>
+            </span>
+            <span className="cd-scroll-hint">Scroll to explore · Click to open</span>
+          </div>
+        </div>
+
+        {/* Video 1 Bottom-Aligned Ascending Staircase of Picture-Only CD-Cover Cards */}
+        <div className="cd-staircase-track" role="list" aria-label="Projects showcase">
+          {projectsList.map((project, idx) => (
+            <button
+              key={project.id}
+              type="button"
+              role="listitem"
+              ref={(el) => {
+                cardRefs.current[idx] = el;
+              }}
+              className="cd-card"
+              onClick={() => openProjectWithBow(idx)}
+              aria-label={`Open ${project.title}`}
+            >
+              <img
+                src={project.image}
+                alt={project.title}
+                className="cd-card-img"
+                loading={idx < 5 ? 'eager' : 'lazy'}
+                decoding="async"
+                draggable={false}
+              />
+
+              {/* Subtle narrow left-edge spine gradient for crisp CD-cover title contrast */}
+              <span className="cd-card-spine-scrim" aria-hidden="true" />
+
+              {/* Sideways bottom-to-top CD-cover title placed inside left edge */}
+              <span
+                ref={(el) => {
+                  titleRefs.current[idx] = el;
+                }}
+                className="cd-card-spine-title"
+              >
+                {project.title}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {/* Razor-thin bottom scroll progress hairline */}
+        <div className="cd-progress-rail" aria-hidden="true">
+          <div ref={progressBarRef} className="cd-progress-fill" />
+        </div>
       </div>
+
+      {/* Video 2 Curved-Edge Elastic Expanding / Collapsing Portal Overlay */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <>
+            <svg width="0" height="0" className="cd-bow-svg-defs" aria-hidden="true">
+              <defs>
+                <clipPath id="cd-bow-clip" clipPathUnits="objectBoundingBox">
+                  <path ref={bowPathRef} d={buildBowClipPath(0)} />
+                </clipPath>
+              </defs>
+            </svg>
+
+            {portalProject && (
+              <div
+                ref={portalBoxRef}
+                className="cd-portal-expander"
+                aria-hidden="true"
+                style={{
+                  clipPath: 'url(#cd-bow-clip)',
+                  WebkitClipPath: 'url(#cd-bow-clip)',
+                }}
+              >
+                <img
+                  ref={portalImgRef}
+                  src={portalProject.image}
+                  alt=""
+                  className="cd-portal-img"
+                />
+              </div>
+            )}
+          </>,
+          document.body
+        )}
 
       {/* Full-Screen Editorial Case Study Portal */}
       <AnimatePresence>
@@ -682,12 +752,13 @@ export default function Projects({ lenis }) {
             key="case-study-modal"
             project={caseStudyProject}
             index={caseStudyIndex}
-            total={filteredProjects.length}
+            total={total}
             prevProject={prevCaseStudyProject}
             nextProject={nextCaseStudyProject}
             onClose={closeCaseStudy}
             onStep={handleStepProject}
             lenis={lenis}
+            fromPortalExpand
           />
         )}
       </AnimatePresence>

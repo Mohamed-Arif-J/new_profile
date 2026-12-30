@@ -34,6 +34,7 @@ export default function CaseStudyView({
   onClose,
   onStep,
   lenis,
+  fromPortalExpand = false,
 }) {
   const shouldReduceMotion = useReducedMotion();
   const overlayRef = useRef(null);
@@ -220,15 +221,26 @@ export default function CaseStudyView({
       initial={
         shouldReduceMotion
           ? { opacity: 1 }
+          : fromPortalExpand
+          ? { opacity: 0 }
           : { opacity: 0, clipPath: 'inset(3% 0% 0% 0%)' }
       }
-      animate={{ opacity: 1, clipPath: 'inset(0% 0% 0% 0%)' }}
+      animate={
+        fromPortalExpand
+          ? { opacity: 1 }
+          : { opacity: 1, clipPath: 'inset(0% 0% 0% 0%)' }
+      }
       exit={
         shouldReduceMotion
           ? { opacity: 0 }
+          : fromPortalExpand
+          ? { opacity: 0 }
           : { opacity: 0, clipPath: 'inset(2% 0% 0% 0%)' }
       }
-      transition={{ duration: shouldReduceMotion ? 0.01 : 0.38, ease: [0.22, 1, 0.36, 1] }}
+      transition={{
+        duration: shouldReduceMotion ? 0.01 : fromPortalExpand ? 0.24 : 0.38,
+        ease: [0.22, 1, 0.36, 1],
+      }}
       onAnimationComplete={() => {
         ScrollTrigger.refresh();
       }}

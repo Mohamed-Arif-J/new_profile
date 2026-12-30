@@ -30,9 +30,12 @@ export default function GradientMeshBg() {
     ];
 
     let time = 0;
+    let lastTime = performance.now();
 
-    const render = () => {
-      time += 1;
+    const render = (now) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
+      lastTime = now;
+      time += dt * 60;
       ctx.clearRect(0, 0, width, height);
 
       orbs.forEach((orb) => {
@@ -52,7 +55,7 @@ export default function GradientMeshBg() {
       animationFrameId = requestAnimationFrame(render);
     };
 
-    render();
+    animationFrameId = requestAnimationFrame(render);
 
     return () => {
       window.removeEventListener('resize', handleResize);
